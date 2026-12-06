@@ -28,7 +28,7 @@ class Store:
 
 class MonitoringTests(unittest.TestCase):
     def setUp(self):
-        self.config = load_config()
+        self.config = json.loads((Path(__file__).resolve().parents[1] / 'backend/boost_monitor_targets_2026-11-23.json').read_text())
         self.search = next(g for g in self.config['groups'] if g['mode'] == 'search')
         self.shelf = next(g for g in self.config['groups'] if g['mode'] == 'shelf')
         self.config['groups'] = [self.search, self.shelf]
@@ -107,15 +107,46 @@ class MonitoringTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.monitor().run(force=True)
         self.assertTrue(all(v['day']=='2026-11-24' for v in self.store.rows.values()))
-    def test_seed_report_deduplicates_and_excludes_bad_queries(self):
-        cfg=load_config()
-        targets=[t for g in cfg['groups'] for t in g['targets']]
-        self.assertEqual(len({t['nm_id'] for t in targets}),34)
-        self.assertEqual(len(targets),201)
-        self.assertEqual(len(cfg['excluded']),32)
-        self.assertEqual(sum(g['source_own'] for g in cfg['groups'] if g['mode']=='shelf'),5)
+    def test_current_plan_has_exact_70_pairs_and_no_gold_055(self):
+        cfg = load_config()
+        targets = [t for g in cfg['groups'] for t in g['targets']]
+        self.assertEqual(len(targets), 70)
+        self.assertEqual(len(cfg['groups']), 13)
+        self.assertTrue(all(g['mode'] == 'shelf' for g in cfg['groups']))
+        self.assertNotIn(2442220228, [t['nm_id'] for t in targets])
+        self.assertEqual(sum(t['planned_carts'] for t in targets),3337)
+        self.assertEqual(cfg['end_date'], '2026-12-14')
         for g in cfg['groups']:
-            self.assertEqual(len(g['targets']),len({t['nm_id'] for t in g['targets']}))
+            self.assertEqual(len(g['targets']), len({t['nm_id'] for t in g['targets']}))
+
+    def test_end_date_inclusive_moscow_and_manual_cannot_bypass(self):
+        self.config.update(start_date='2026-12-07',end_date='2026-12-14')
+        self.now = datetime(2026,12,14,20,59,tzinfo=timezone.utc)
+        self.monitor().run()
+        self.assertEqual(len(self.calls),2)
+        self.calls.clear()
+        self.now = datetime(2026,12,14,21,0,tzinfo=timezone.utc)
+        self.monitor().run(force=True)
+        self.assertEqual(self.calls,[])
+        self.assertTrue(all(v['day']=='2026-12-14' for v in self.store.rows.values()))
+
+    def test_before_start_cannot_collect_even_manually(self):
+        self.config.update(start_date='2026-12-07')
+        self.monitor().run(force=True)
+        self.assertEqual(self.calls,[])
+
+    def test_new_membership_reads_old_history_without_overwriting(self):
+        monitor=self.monitor(); monitor.run()
+        prior=copy.deepcopy(self.store.rows)
+        self.config['groups'][1]['id']='new-membership'
+        self.config['groups'][1]['targets'].append({'nm_id':123,'vendor_code':'new','queries':[]})
+        report=self.monitor().report('2026-11-23','2026-11-23')
+        old_row=next(r for r in report['rows'] if r['nm_id']==self.shelf['targets'][0]['nm_id'] and r['mode']=='shelf')
+        self.assertEqual(old_row['after']['position'],42)
+        new_row=next(r for r in report['rows'] if r['nm_id']==123)
+        self.assertIsNone(new_row['after'])
+        self.assertEqual(report['coverage']['2026-11-23']['missing'],1)
+        self.assertEqual(self.store.rows,prior)
 
 
 class StorageRangeTests(unittest.TestCase):

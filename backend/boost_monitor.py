@@ -140,6 +140,12 @@ class Monitor:
         self.running = True
         day = self.clock().astimezone(MSK).date().isoformat()
         try:
+            if self.config.get('start_date') and day < self.config['start_date']:
+                self.health = {'message': 'Сбор ещё не начался', 'day': day}
+                return
+            if self.config.get('end_date') and day > self.config['end_date']:
+                self.health = {'message': 'Период мониторинга завершён; история сохранена', 'day': day}
+                return
             if not force and self.clock().astimezone(MSK).hour < self.config['hour']:
                 return
             self.health = {'message': 'Снимаем и сохраняем позиции', 'day': day, 'processed': 0}
@@ -189,17 +195,27 @@ class Monitor:
         if not 0 <= (end-start).days <= 31 or end > today:
             raise ValueError('Выбери даты до сегодня с интервалом не более 31 дня')
         saved = self.store.between(start.isoformat(), end.isoformat())
-        by_key = {(s['day'], s['group_id']): s for s in saved}
+        def sample(day, group):
+            matching = [snap for snap in saved if snap['day'] == day
+                        and snap['mode'] == group['mode']
+                        and (snap.get('source_nm_id') == group['source_nm_id'] if group['mode'] == 'shelf'
+                             else snap.get('query') == group['query'])]
+            # Current group's immutable snapshot takes precedence over older memberships.
+            matching.sort(key=lambda snap: (snap['group_id'] == group['id'], snap.get('captured_at', '')))
+            result = {}
+            for snap in matching:
+                result.update({r['nm_id']: r for r in snap['rows']})
+            return result
         days = [(start + timedelta(days=i)).isoformat() for i in range((end-start).days+1)]
         out, coverage = [], {}
         for day in days:
             counts = Counter()
             for group in self.config['groups']:
-                snap = by_key.get((day, group['id']))
-                counts.update(r['status'] for r in snap['rows']) if snap else counts.update({'missing': len(group['targets'])})
+                rows = sample(day, group)
+                counts.update(rows.get(t['nm_id'], {}).get('status', 'missing') for t in group['targets'])
             coverage[day] = dict(counts)
         for group in self.config['groups']:
-            samples = {day: {r['nm_id']: r for r in by_key.get((day, group['id']), {}).get('rows', [])} for day in days}
+            samples = {day: sample(day, group) for day in days}
             for target in group['targets']:
                 nm = target['nm_id']
                 trail = {day: samples[day].get(nm) for day in days}
@@ -228,9 +244,10 @@ def register_boost_monitor(app, env):
         _instance = Monitor(env)
         scheduler = env()['scheduler']
         _instance.scheduler = scheduler
-        scheduler.add_job(_instance.run, 'cron', hour=_instance.config['hour'], minute=0, timezone=MSK,
+        end_at = datetime.fromisoformat(_instance.config['end_date'] + 'T23:59:59').replace(tzinfo=MSK) if _instance.config.get('end_date') else None
+        scheduler.add_job(_instance.run, 'cron', end_date=end_at, hour=_instance.config['hour'], minute=0, timezone=MSK,
                           id='boost_rank_daily', coalesce=True, max_instances=1, misfire_grace_time=3600)
-        scheduler.add_job(_instance.run, 'interval', hours=1, id='boost_rank_retry',
+        scheduler.add_job(_instance.run, 'interval', hours=1, end_date=end_at, id='boost_rank_retry',
                           next_run_time=datetime.now(timezone.utc)+timedelta(seconds=30),
                           coalesce=True, max_instances=1)
     monitor = _instance
@@ -250,6 +267,9 @@ def register_boost_monitor(app, env):
 
     @app.post('/api/boost-position-capture')
     def capture():
+        day = monitor.clock().astimezone(MSK).date().isoformat()
+        if (monitor.config.get('end_date') and day > monitor.config['end_date']) or (monitor.config.get('start_date') and day < monitor.config['start_date']):
+            return {'accepted': False, 'message': 'Сегодня вне периода мониторинга; история сохранена.'}
         if not monitor.running:
             threading.Thread(target=monitor.run, kwargs={'force': True}, daemon=True, name='boost-rank-manual').start()
         return {'accepted': True, 'message': 'Запущен замер недостающих и ошибочных связок. Успешные замеры дня сохраняются.'}

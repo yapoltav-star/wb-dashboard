@@ -1819,7 +1819,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <button class="action-btn" id="boostCaptureBtn" onclick="captureBoostPositions()">Снять замер</button>
     <button class="action-btn" onclick="renderBoostHistory()">Обновить</button>
   </div>
-  <p style="font-size:12px;color:var(--wb-muted);line-height:1.7;margin:12px 0">Ежедневно в 10:00 МСК, Москва. Поиск — до 500 мест без персональных cookie; полки — до 100 мест. Первый успешный замер дня сохраняется, ошибки повторяются каждый час. История хранится на сервере и переживает перезапуск.</p>
+  <p style="font-size:12px;color:var(--wb-muted);line-height:1.7;margin:12px 0">Ежедневно в 10:00 МСК, Москва, без персональных cookie. Текущий план — 70 связок с 13 полками конкурентов, проверяем первые 100 мест. Замеры 7–14 декабря включительно; бусты по плану до 10 декабря. Первый успешный замер дня сохраняется, ошибки повторяются каждый час. История хранится на сервере и переживает перезапуск.</p>
   <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0">
     <label>С даты<br><input type="date" id="boostHistoryFrom" onchange="renderBoostHistory()"></label>
     <label>По дату<br><input type="date" id="boostHistoryTo" onchange="renderBoostHistory()"></label>
@@ -17762,14 +17762,15 @@ async function renderBoostHistory() {
     BOOST_HISTORY = d;
     document.getElementById('boostHistoryFrom').value = d.from;
     document.getElementById('boostHistoryTo').value = d.to;
-    document.getElementById('boostCaptureBtn').disabled = d.running;
-    status.textContent = `${d.targets} товаров · ${d.search_pairs} поисковых связок · ${d.shelf_pairs} связок с ${d.shelf_sources} полками. ${d.running ? 'Идёт замер: '+(d.health.processed || 0)+' из '+d.groups+' запросов.' : d.health.message} Следующий ежедневный запуск: ${boostTime(d.next_run)} МСК.`;
+    document.getElementById('boostCaptureBtn').disabled = d.running || Boolean(d.config.end_date && d.to > d.config.end_date);
+    status.textContent = `${d.targets} товаров · ${d.search_pairs} поисковых связок · ${d.shelf_pairs} связок с ${d.shelf_sources} полками. ${d.running ? 'Идёт замер: '+(d.health.processed || 0)+' из '+d.groups+' запросов.' : d.health.message} Следующий ежедневный запуск: ${d.next_run ? boostTime(d.next_run)+' МСК' : 'не запланирован'}.`;
+    if(d.config.end_date) status.textContent += ` Период замеров: ${d.config.start_date} — ${d.config.end_date} включительно.`;
     if(d.health.error) status.textContent += ' Ошибка: '+d.health.error;
     document.getElementById('boostHistoryCoverage').textContent = d.days.map(day => {
       const c = d.coverage[day];
       return `${day}: сохранено ${(c.found || 0)+(c.not_found || 0)}, ошибок ${c.error || 0}, нет замера ${c.missing || 0}`;
     }).join(' · ');
-    document.getElementById('boostExcluded').innerHTML = `<b>Не включены ${d.config.excluded.length} некорректных строк из отчёта ${boostEsc(d.config.source)} за 16–22 ноября:</b><br>`+d.config.excluded.map(x => `${boostEsc(x.vendor_code)} (WB ${x.nm_id}), строка ${x.row}: ${boostEsc(x.query)}`).join('<br>');
+    document.getElementById('boostExcluded').innerHTML = !d.config.excluded.length ? '' : `<b>Не включены ${d.config.excluded.length} некорректных строк из отчёта ${boostEsc(d.config.source)} за 16–22 ноября:</b><br>`+d.config.excluded.map(x => `${boostEsc(x.vendor_code)} (WB ${x.nm_id}), строка ${x.row}: ${boostEsc(x.query)}`).join('<br>');
     paintBoostHistory();
     if(d.running) BOOST_HISTORY_TIMER = setTimeout(() => {
       if(document.getElementById('page-boost-history').classList.contains('on')) renderBoostHistory();
