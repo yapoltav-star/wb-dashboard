@@ -19,7 +19,7 @@ def normalize_groups(groups, allowed):
 
 
 def register_rating_workspace(app, deps):
-    cache = {'data': None, 'syncing': False, 'error': None, 'ts': 0}
+    cache = {'data': None, 'syncing': False, 'error': None, 'ts': 0, 'group_revision': 0}
     lock = threading.Lock()
     report_lock = threading.Lock()
     report_state = {'loaded':False, 'items':{}}
@@ -27,6 +27,8 @@ def register_rating_workspace(app, deps):
     def refresh():
         try:
             api = deps()
+            with lock:
+                revision = cache['group_revision']
             with report_lock:
                 if not report_state['loaded']:
                     report_state['items'] = api['get_setting_json']('rating_workspace_reports', {}) or {}
@@ -38,6 +40,9 @@ def register_rating_workspace(app, deps):
             by_nm = {str(nm): {'nm_id': str(nm), 'article': article,
                      'stars': {str(star): 0 for star in range(1, 6)}, 'wb_rating': None}
                      for nm, article in mapping.items()}
+            for card in (api['get_setting_json']('rating_workspace_wb_cards', []) or []):
+                nm = card['nm_id']
+                by_nm.setdefault(nm, {'nm_id':nm, 'article':card['article'], 'stars':{}, 'wb_rating':None})
             for row in evidence:
                 nm = str(row.get('nm_id') or '')
                 if not nm.isdigit():
@@ -71,6 +76,10 @@ def register_rating_workspace(app, deps):
                     'feedback_sync': api['get_setting_raw']('last_sync', None),
                     'wb_available': any(p['wb_rating'] is not None for p in by_nm.values())}
             with lock:
+                if cache['group_revision'] != revision and cache['data']:
+                    data['groups'] = cache['data']['groups']
+                    have = {p['nm_id'] for p in data['products']}
+                    data['products'].extend(p for p in cache['data']['products'] if p['nm_id'] not in have)
                 cache.update(data=data, ts=time.time(), error=None)
         except Exception:
             deps()['logger'].exception('Rating workspace refresh failed')
@@ -121,6 +130,38 @@ def register_rating_workspace(app, deps):
         return {'count':len(items), 'warning_count':sum(not item.get('scenario_usable', True) for item in items), 'nm_ids':[item['nm_id'] for item in items], 'uploaded_at':uploaded_at,
                 'period_from':items[0]['period_from'], 'period_to':items[0]['period_to']}
 
+    @app.post('/api/rating-workspace/sync-wb-groups')
+    def sync_wb_groups():
+        from rating_groups import fetch_cards, build_groups
+        api = deps()
+        try:
+            cards = fetch_cards(api)
+        except Exception as error:
+            api['logger'].warning('WB group listing failed: %s', type(error).__name__)
+            raise HTTPException(502, str(error) if isinstance(error, ValueError) else 'Не удалось прочитать все карточки WB; составы не изменены')
+        with lock:
+            if cache['data'] is None:
+                raise HTTPException(409, 'Дождитесь загрузки рейтингов и повторите сверку')
+            old = cache['data']['groups']
+            groups = build_groups(cards, old)
+            if not groups:
+                raise HTTPException(409, 'WB не вернул объединённых карточек; прежние составы сохранены')
+            stamp = api['_msk_now']().isoformat()
+            backup = {'groups':old, 'saved_at':stamp}
+            if not api['save_setting_value']('rating_workspace_groups_backup', backup):
+                raise HTTPException(502, 'Не удалось сохранить резервную копию; составы не изменены')
+            if not api['save_setting_value']('rating_workspace_wb_cards', cards):
+                raise HTTPException(502, 'Не удалось сохранить каталог WB; составы не изменены')
+            if not api['save_setting_value']('rating_workspace_groups', groups):
+                raise HTTPException(502, 'Не удалось сохранить новые склейки')
+            cache['data']['groups'] = groups
+            cache['group_revision'] += 1
+            have = {p['nm_id'] for p in cache['data']['products']}
+            cache['data']['products'].extend({'nm_id':c['nm_id'], 'article':c['article'], 'stars':{}, 'wb_rating':None}
+                                           for c in cards if c['nm_id'] not in have)
+        return {'groups':groups, 'card_count':len(cards), 'group_count':len(groups),
+                'grouped_cards':sum(map(len,groups.values())), 'updated_at':stamp}
+
     @app.post('/api/rating-workspace/groups')
     def save_workspace_groups(request: dict):
         with lock:
@@ -132,4 +173,5 @@ def register_rating_workspace(app, deps):
             raise HTTPException(502, 'Не удалось сохранить склейки')
         with lock:
             cache['data']['groups'] = groups
+            cache['group_revision'] += 1
         return {'groups': groups}

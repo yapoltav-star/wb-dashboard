@@ -163,3 +163,18 @@ function drawRatingWorkspace() {
   const cells=p=>[5,4,3,2,1].map(star=>`<td class="num">${format(p.stars[star] || 0)}</td>`).join('');
   document.getElementById('rwTable').innerHTML=`<div style="overflow:auto"><table class="wb-prod-tbl"><thead><tr><th>В составе</th><th>Артикул</th><th>5★</th><th>4★</th><th>3★</th><th>2★</th><th>1★</th><th>Всего</th><th>Среднее</th><th>Рейтинг WB</th><th>Исключено</th><th>Не прошли модерацию</th><th>Отложено</th><th>Период отчёта</th></tr></thead><tbody><tr class="total-row"><td></td><td>Итого выбранных</td>${complete?cells({stars}):'<td>—</td>'.repeat(5)}<td>${complete?format(base.total):'—'}</td><td>${format(base.mean)}</td><td>${rwEsc(actual)}</td><td>${complete?format(sumReport('excluded')):'—'}</td><td>${complete?format(sumReport('moderation')):'—'}</td><td>${complete?format(sumReport('deferred')):'—'}</td><td>${rwEsc(periods.join('; '))}</td></tr>${products.map(p=>{const calc=rwScenario(rwReportUsable(p.report)?p.stars:{},0,{});return `<tr><td><input type="checkbox" aria-label="Учесть ${rwEsc(p.article)}" ${RW_SELECTED.has(p.nm_id)?'checked':''} onchange="rwToggle('${p.nm_id}',this.checked)"></td><td>${rwEsc(p.article)}<div class="nmid">${p.nm_id}</div>${p.report&&!rwReportUsable(p.report)?'<div style="font-size:11px;color:var(--red)">Корректировки WB со знаком минус</div>':''}</td>${p.report?cells(p):'<td>—</td>'.repeat(5)}<td>${p.report?format(p.report.total):'—'}</td><td>${format(calc.mean)}</td><td>${format(p.wb_rating)}</td><td>${p.report?format(p.report.excluded):'—'}</td><td>${p.report?format(p.report.moderation):'—'}</td><td>${p.report?format(p.report.deferred):'—'}</td><td>${p.report?rwEsc(p.report.period_from+' — '+p.report.period_to):'Нет отчёта'}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
+
+async function rwSyncWBGroups() {
+  const button=document.getElementById('rwSyncWBGroups'), status=document.getElementById('rwStatus');
+  button.disabled=true;button.textContent='Сверяем склейки…';clearTimeout(rwPoll);
+  status.textContent='Читаем все карточки WB. Обновится только состав групп на этом сайте.';
+  try {
+    const response=await fetch(`${RAILWAY_URL}/api/rating-workspace/sync-wb-groups`,{method:'POST'});
+    const result=await response.json();
+    if(!response.ok) throw new Error(result.detail || 'Не удалось сверить склейки');
+    RW_EDITING=false;RW_SELECTED.clear();rwLoaded=false;
+    await loadRatingWorkspace();
+    status.textContent=`Сверено с WB: ${result.group_count} склеек, ${result.grouped_cards} товаров в них. Проверено карточек: ${result.card_count}. Прежние составы сохранены в резервной копии.`;
+  } catch(error) {status.textContent=error.message;}
+  finally {button.disabled=false;button.textContent='Сверить склейки с WB';}
+}

@@ -1194,6 +1194,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <h2 style="font-size:20px;margin:0">Рейтинг товаров</h2>
     <button class="action-btn primary" id="rwUploadButton" onclick="document.getElementById('rwReportFile').click()">Загрузить отчёт WB</button>
     <input type="file" id="rwReportFile" accept=".xlsx" hidden onchange="rwUploadReport(this)">
+    <button class="action-btn" id="rwSyncWBGroups" onclick="rwSyncWBGroups()" title="Обновить составы на сайте по текущим склейкам WB. Карточки WB не изменяются.">Сверить склейки с WB</button>
     <button class="action-btn" onclick="loadRatingWorkspace(true)">↻ Обновить данные</button>
     <span id="rwStatus" role="status" style="font-size:12px;color:var(--wb-muted)"></span>
   </div>

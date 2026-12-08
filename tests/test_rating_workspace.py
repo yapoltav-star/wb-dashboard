@@ -36,7 +36,7 @@ class RatingWorkspaceTests(unittest.TestCase):
           'build_nm_to_vendor_map':lambda:{123:'Часы'},
           '_msk_now':lambda:datetime(2026,11,21,12),
           'fetch_own_stats_v3':lambda *args:{'123':{'feedback_rating':5,'api_feedback_rating':0}},
-          'get_setting_json':lambda key,*args:{} if key=='rating_workspace_reports' else {'Моя склейка':['123']},
+          'get_setting_json':lambda key,default=None: {'Моя склейка':['123']} if key=='rating_workspace_groups' else default,
           'get_setting_raw':lambda *args:'21.11.2026',
           'save_setting_value':lambda key,groups:saves.append((key,groups)) or True,
         }
