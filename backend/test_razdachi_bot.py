@@ -137,7 +137,7 @@ class RazdachiBotTest(unittest.TestCase):
         self.assertIn("Закрыть", labels(boss["markup"]))
         self.assertIn("Удалить", labels(boss["markup"]))
 
-    def test_marks_add_until_plan_then_mine_clears(self):
+    def test_marks_close_at_plan_then_reopen_allows_correction(self):
         self.join(1, "Босс")
         self.join(2, "Маша")
         say(self.store, self.sessions, 1, "Новая раздача")
@@ -159,8 +159,10 @@ class RazdachiBotTest(unittest.TestCase):
         self.assertEqual(bot.total_qty(self.store.tasks[0]), 2)
         full = tap(self.store, self.sessions, 2, f"give:{task_id}")
         tap(self.store, self.sessions, 2, f"add:{task_id}:1")
+        self.assertEqual(self.store.tasks[0]["status"], "closed")
         blocked = tap(self.store, self.sessions, 2, f"give:{task_id}")
-        self.assertTrue(any(item["text"] == "План уже собран." for item in blocked))
+        self.assertTrue(any(item["text"] == "Она закрыта." for item in blocked))
+        tap(self.store, self.sessions, 1, f"back:{task_id}")
         tap(self.store, self.sessions, 2, f"mine:{task_id}")
         cleared = tap(self.store, self.sessions, 2, f"set:{task_id}:0")
         self.assertTrue(any("Снял отметку" in item["text"] for item in cleared))
@@ -168,7 +170,7 @@ class RazdachiBotTest(unittest.TestCase):
         self.assertIn("Пока никто не отметил", bot.card_text(self.store.tasks[0]))
 
     def test_today_counts_only_todays_marks(self):
-        self.test_marks_add_until_plan_then_mine_clears()
+        self.test_marks_close_at_plan_then_reopen_allows_correction()
         task = self.store.tasks[0]
         task["marks"] = [{
             "chat_id": 2,

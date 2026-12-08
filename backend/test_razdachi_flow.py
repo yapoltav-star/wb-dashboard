@@ -124,11 +124,13 @@ class TelegramFlowTest(TelegramHarness):
                 self.press(1, "Вернуть в работу")
                 self.assertEqual(self.store.tasks[0]["status"], "open")
 
-    def test_full_plan_still_has_correction_button(self):
+    def test_full_plan_can_be_corrected_after_manual_reopen(self):
         self.create(plan="1")
         self.press(2, "Я раздала")
         self.press(2, "1")
         self.text(2, "/start")
+        self.assertEqual(self.store.tasks[0]["status"], "closed")
+        self.press(1, "Вернуть в работу")
         self.text(2, "Доска")
         self.press(2, bot.clip(bot.board_line(self.store.tasks[0]), 64))
         card = next(p for m, p in self.calls if m == "sendMessage")
@@ -260,31 +262,44 @@ class TelegramFlowTest(TelegramHarness):
             self.text(chat, "Доска")
             sent = [p for m, p in self.calls if m == "sendMessage"]
             self.assertEqual(len(sent), 1)
-            self.assertEqual(sent[0]["text"], "Доска\nОткрыто 2 · без отметок 1")
+            self.assertEqual(sent[0]["text"], "Доска\nОткрыто 1 · без отметок 1")
             buttons = sent[0]["reply_markup"]["inline_keyboard"]
-            self.assertEqual(buttons[0][0]["text"], "✓ 21.11 052 голд 2/2 конк. 1808747385")
-            self.assertTrue(buttons[1][0]["text"].startswith("22.11 048 блэк 0/12"))
+            self.assertTrue(buttons[0][0]["text"].startswith("22.11 048 блэк 0/12"))
+            self.text(chat, "Закрытые")
+            sent = next(p for m, p in self.calls if m == "sendMessage")
+            self.assertEqual(sent["text"], "Закрытые\nЗакрыто 1 · без отметок 0")
+            self.assertEqual(sent["reply_markup"]["inline_keyboard"][0][0]["text"],
+                             "✓ 21.11 052 голд 2/2 конк. 1808747385")
         self.press(2, "✓ 21.11 052 голд 2/2 конк. 1808747385")
         self.assertIn("Дата раздачи: 21.11.2026", self.delivered_text())
         card = next(p for m, p in self.calls if m == "sendMessage")
         labels = [b["text"] for row in card["reply_markup"]["inline_keyboard"] for b in row]
-        self.assertIn("Мои", labels)
-        self.assertNotIn("Закрыть", labels)
+        self.assertEqual(labels, [])
 
-    def test_open_boards_update_for_everyone_after_mark_and_clear(self):
+    def test_open_and_closed_boards_update_after_completion_reopen_and_clear(self):
         self.create(plan="1")
         boards = {}
+        closed_boards = {}
         for chat in (1, 2):
             self.text(chat, "Доска")
             boards[chat] = next((cid, mid) for (cid, mid), p in reversed(list(self.messages.items()))
                                 if cid == chat and p["text"].startswith("Доска"))
+            self.text(chat, "Закрытые")
+            closed_boards[chat] = (chat, self.store.boards[f"{chat}:closed"]["message_id"])
         self.press(2, bot.board_line(self.store.tasks[0]))
         self.press(2, "Я раздала")
         self.press(2, "1")
         for key in boards.values():
             board = self.messages[key]
-            self.assertIn("без отметок 0", board["text"])
+            self.assertIn("Доска пустая", board["text"])
+            self.assertEqual(board["reply_markup"]["inline_keyboard"], [])
+        for key in closed_boards.values():
+            board = self.messages[key]
+            self.assertIn("Закрыто 1", board["text"])
             self.assertTrue(board["reply_markup"]["inline_keyboard"][0][0]["text"].startswith("✓ "))
+        self.press(1, "Вернуть в работу")
+        for key in closed_boards.values():
+            self.assertIn("Закрытых нет", self.messages[key]["text"])
         self.press(2, "Мои")
         self.press(2, "0")
         for key in boards.values():
@@ -293,7 +308,7 @@ class TelegramFlowTest(TelegramHarness):
             self.assertFalse(board["reply_markup"]["inline_keyboard"][0][0]["text"].startswith("✓ "))
         # The subscription survives a restart, just like marks and drafts.
         restored = bot.Store(self.saved)
-        self.assertEqual(len(restored.boards), 2)
+        self.assertEqual(len(restored.boards), 4)
 
     def test_board_refresh_keeps_page_and_updates_on_close(self):
         self.create()
@@ -306,8 +321,7 @@ class TelegramFlowTest(TelegramHarness):
         board = self.store.boards["2:open"]
         self.assertEqual(board["page"], 1)
         self.callback(1, f"add:{self.store.tasks[-1]['id']}:1")
-        self.assertEqual(self.store.boards["2:open"]["page"], 1)
-        self.callback(1, f"close:{self.store.tasks[-1]['id']}")
+        self.assertEqual(self.store.tasks[-1]["status"], "closed")
         self.assertEqual(self.store.boards["2:open"]["page"], 0)
         current = self.messages[(2, board["message_id"])]
         self.assertIn("Открыто 8", current["text"])
@@ -326,7 +340,7 @@ class TelegramFlowTest(TelegramHarness):
             self.callback(2, f"add:{self.store.tasks[0]['id']}:1")
         self.assertNotIn("1:open", self.store.boards)
         live = self.store.boards["2:open"]
-        self.assertIn("без отметок 0", self.messages[(2, live["message_id"])]["text"])
+        self.assertIn("Доска пустая", self.messages[(2, live["message_id"])]["text"])
 
     def test_site_created_task_refreshes_existing_boards(self):
         self.text(2, "Доска")

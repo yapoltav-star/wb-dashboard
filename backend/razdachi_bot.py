@@ -32,6 +32,7 @@ logger = logging.getLogger("razdachi")
 
 MOSCOW = ZoneInfo("Europe/Moscow")
 STATE_KEY = "razdachi_bot_state"
+AUTO_CLOSE_MIGRATION = "auto_close_completed_v1"
 STATE_PATH = Path(__file__).resolve().parent / "data" / "razdachi_state.json"
 SETTER_NAMES = ("елизавета", "диля", "диле", "босс", "ярослав")
 MENU = ("Новая раздача", "Доска", "Кто раздал", "Команда", "Закрытые", "Имя")
@@ -222,6 +223,14 @@ def same_day(stamp: str, now: datetime) -> bool:
 
 def total_qty(task: dict) -> int:
     return sum(int(mark.get("qty") or 0) for mark in task.get("marks") or [])
+
+
+def close_if_complete(task: dict) -> bool:
+    plan = int(task.get("plan") or 0)
+    if task.get("status") == "open" and plan > 0 and total_qty(task) >= plan:
+        task["status"] = "closed"
+        return True
+    return False
 
 
 def qty_of(task: dict, chat_id: int) -> int:
@@ -439,6 +448,7 @@ class Store:
         self.seq = int(raw.get("seq") or 0)
         self.sessions = sessions_from(raw.get("sessions"))
         self.boards = dict(raw.get("boards") or {})
+        self.migrations = set(raw.get("migrations") or [])
 
     def to_dict(self) -> dict:
         return {
@@ -447,6 +457,7 @@ class Store:
             "seq": self.seq,
             "sessions": {str(key): value for key, value in self.sessions.items()},
             "boards": self.boards,
+            "migrations": sorted(self.migrations),
         }
 
     def pull(self) -> None:
@@ -459,6 +470,16 @@ class Store:
         self.seq = int(fresh.get("seq") or 0)
         self.sessions = sessions_from(fresh.get("sessions"))
         self.boards = dict(fresh.get("boards") or {})
+        self.migrations = set(fresh.get("migrations") or [])
+
+    def migrate_completed_tasks(self) -> list:
+        # Run once for existing data; a manual reopen must survive later restarts.
+        if AUTO_CLOSE_MIGRATION in self.migrations:
+            return []
+        closed = [task for task in self.tasks if close_if_complete(task)]
+        self.migrations.add(AUTO_CLOSE_MIGRATION)
+        self.save()
+        return closed
 
     def remember_board(self, chat_id, message_id, status, page):
         self.boards[f"{chat_id}:{status}"] = {
@@ -538,6 +559,7 @@ class Store:
                     "qty": qty,
                     "at": self.now().isoformat(),
                 })
+        close_if_complete(task)
         self.save()
 
     def save(self) -> None:
@@ -1005,6 +1027,7 @@ def on_step(store: Store, sessions: dict, chat_id: int, text: str, message_id: i
         if plan < total_qty(task):
             return [send(chat_id, f"Уже отмечено {total_qty(task)}. План меньше не ставлю.")]
         task["plan"] = plan
+        close_if_complete(task)
         store.save()
         return _finish_edit(store, sessions, chat_id, task)
     if current == "add_qty":
@@ -1799,12 +1822,18 @@ def start() -> bool:
     if other and token == other:
         logger.error("razdachi: RAZDACHI_BOT_TOKEN совпадает с TELEGRAM_BOT_TOKEN, не запускаю")
         return False
-    with _LOCK:
-        if _STORE is None:
-            _STORE = load_store()
-        if _STARTED:
-            return True
-        _STARTED = True
+    with _UPDATE_LOCK:
+        with _LOCK:
+            if _STORE is None:
+                _STORE = load_store()
+            if _STARTED:
+                return True
+            closed = _STORE.migrate_completed_tasks()
+            actions = refresh_boards(_STORE) if closed else []
+            for task in closed:
+                actions.extend(refresh(_STORE, task))
+            _STARTED = True
+        _apply(token, _STORE, {}, actions)
     try:
         if _arm_webhook(token):
             threading.Thread(target=_webhook_watch, daemon=True, name="razdachi-hook").start()
