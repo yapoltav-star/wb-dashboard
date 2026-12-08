@@ -195,6 +195,12 @@ def plan_requests(tasks: list, values: list, metadata: list, row_count: int) -> 
                                                "length": len(added)}})
     for offset, (identity, cells) in enumerate(added):
         row = insertion + offset
+        # Sheets can extend neighbouring formulas into inserted rows. Clear
+        # values on this new row only before filling the bot-owned columns.
+        requests.append({"updateCells": {
+            "range": {"sheetId": SHEET_ID, "startRowIndex": row, "endRowIndex": row + 1},
+            "rows": [], "fields": "userEnteredValue",
+        }})
         requests.extend(cell_update(row, column, value, columns["date"])
                         for column, value in sorted(cells.items()))
         requests.append({"createDeveloperMetadata": {"developerMetadata": {

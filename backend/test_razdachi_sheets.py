@@ -46,6 +46,7 @@ class FakeGoogle:
         self.fail_after_commit = False
         self.fail_before_commit = False
         self.closes = 0
+        self.auto_fill_inserted_formula = False
 
     def close(self):
         self.closes += 1
@@ -77,6 +78,9 @@ class FakeGoogle:
                 assert r["endIndex"] <= len(rows)
                 count = r["endIndex"] - r["startIndex"]
                 rows[r["startIndex"]:r["startIndex"]] = [[] for _ in range(count)]
+                if self.auto_fill_inserted_formula:
+                    for row in range(r["startIndex"], r["endIndex"]):
+                        rows[row] = [""] * 9 + ["=H518-I518"]
                 for item in metadata:
                     loc = item["location"]["dimensionRange"]
                     if loc["startIndex"] >= r["startIndex"]:
@@ -102,6 +106,11 @@ class FakeGoogle:
                 metadata = kept
             elif "updateCells" in request:
                 r = request["updateCells"]
+                if "range" in r:
+                    assert r["fields"] == "userEnteredValue" and r["rows"] == []
+                    for row in range(r["range"]["startRowIndex"], r["range"]["endRowIndex"]):
+                        rows[row] = []
+                    continue
                 assert r["start"]["sheetId"] == sheets.SHEET_ID
                 row, col = r["start"]["rowIndex"], r["start"]["columnIndex"]
                 assert row >= 1 and col < self.width
@@ -242,6 +251,13 @@ class SheetWriterTest(unittest.TestCase):
         self.writer.sync([task()])
         self.assertEqual(self.google.rows[9][6], "=SUM(H2:H9)")
         self.assertEqual(len(self.google.rows), 11)
+        self.assertEqual(self.google.exported()[0][6:], [])
+
+    def test_auto_extended_formula_is_cleared_only_on_new_row(self):
+        self.google.auto_fill_inserted_formula = True
+        before = copy.deepcopy(self.google.rows[1])
+        self.writer.sync([task()])
+        self.assertEqual(self.google.rows[1], before)
         self.assertEqual(self.google.exported()[0][6:], [])
 
     def test_batch_larger_than_remaining_grid_appends_valid_rows(self):
