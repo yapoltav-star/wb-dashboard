@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import hashlib
+import copy
 import hmac
 import html
 import json
@@ -26,6 +27,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
+import razdachi_sheets
 from razdachi_batch import looks_like_batch, parse_batch, parse_day
 
 logger = logging.getLogger("razdachi")
@@ -49,6 +51,8 @@ _POLLING = False
 _CONFLICT = False
 _USERNAME = ""
 _MODE = ""
+_SHEETS_THREAD = None
+_SHEETS_ERROR = ""
 _CATALOG_PROVIDER = lambda: {}
 _CATALOG_SEARCH = lambda query: {}
 
@@ -449,6 +453,8 @@ class Store:
         self.sessions = sessions_from(raw.get("sessions"))
         self.boards = dict(raw.get("boards") or {})
         self.migrations = set(raw.get("migrations") or [])
+        self.sheet_outbox = copy.deepcopy(raw.get("sheet_outbox") or {})
+        self._sheet_cache = {task["id"]: razdachi_sheets.task_snapshot(task) for task in self.tasks}
 
     def to_dict(self) -> dict:
         return {
@@ -458,19 +464,23 @@ class Store:
             "sessions": {str(key): value for key, value in self.sessions.items()},
             "boards": self.boards,
             "migrations": sorted(self.migrations),
+            "sheet_outbox": self.sheet_outbox,
         }
 
-    def pull(self) -> None:
+    def pull(self) -> bool:
         """Подтянуть доску и черновик. Иначе второй процесс не понимает кнопку «Новая раздача»."""
         fresh = _remote_load()
         if not isinstance(fresh, dict):
-            return
+            return False
         self.users = {str(key): value for key, value in (fresh.get("users") or {}).items()}
         self.tasks = list(fresh.get("tasks") or [])
         self.seq = int(fresh.get("seq") or 0)
         self.sessions = sessions_from(fresh.get("sessions"))
         self.boards = dict(fresh.get("boards") or {})
         self.migrations = set(fresh.get("migrations") or [])
+        self.sheet_outbox = copy.deepcopy(fresh.get("sheet_outbox") or {})
+        self._sheet_cache = {task["id"]: razdachi_sheets.task_snapshot(task) for task in self.tasks}
+        return True
 
     def migrate_completed_tasks(self) -> list:
         # Run once for existing data; a manual reopen must survive later restarts.
@@ -563,6 +573,7 @@ class Store:
         self.save()
 
     def save(self) -> None:
+        self._sheet_cache = razdachi_sheets.track_changes(self.tasks, self._sheet_cache, self.sheet_outbox)
         if not self.persist:
             return
         payload = json.dumps(self.to_dict(), ensure_ascii=False)
@@ -1299,6 +1310,10 @@ def on_callback(store: Store, sessions: dict, chat_id: int, data: str, message_i
             edit(int(chat_key), int(mid), note, inline([]))
             for chat_key, mid in (task.get("messages") or {}).items()
         ]
+        if task.get("status") == "closed" or task["id"] in store.sheet_outbox:
+            tombstone = razdachi_sheets.task_snapshot(task)
+            tombstone["status"] = "open"
+            store.sheet_outbox[task["id"]] = tombstone
         store.tasks = [item for item in store.tasks if item.get("id") != task["id"]]
         store.save()
         if message_id and not any(act.get("message_id") == message_id for act in actions):
@@ -1725,6 +1740,9 @@ def status() -> dict:
         "users": len(store.users) if store else 0,
         "open_tasks": sum(1 for task in tasks if task.get("status") == "open"),
         "closed_tasks": sum(1 for task in tasks if task.get("status") == "closed"),
+        "sheet_sync_enabled": razdachi_sheets.enabled(),
+        "sheet_sync_pending": len(store.sheet_outbox) if store else 0,
+        "sheet_sync_error": _SHEETS_ERROR or None,
     }
 
 
@@ -1812,6 +1830,63 @@ def _webhook_watch() -> None:
             logger.warning("razdachi watch: %s", _safe(exc, token))
 
 
+def _sheets_cycle() -> bool:
+    """One serialized outbox batch. Failed/ambiguous writes remain retryable."""
+    global _SHEETS_ERROR
+    if not razdachi_sheets.enabled():
+        return False
+    try:
+        # Use the same order as Telegram handlers, so reopen cannot race a write
+        # based on the previous closed state. Never run two bot replicas as writers.
+        with razdachi_sheets.GoogleSheet.from_env() as writer, _UPDATE_LOCK:
+            with _LOCK:
+                store = _STORE
+                if store is None:
+                    return False
+                loaded = store.pull()
+                if not loaded and _remote_headers():
+                    raise razdachi_sheets.SheetSyncError("bot_state_unavailable")
+                batch = copy.deepcopy(list(store.sheet_outbox.values())[:10])
+            if not batch:
+                _SHEETS_ERROR = ""
+                return False
+            result = writer.sync(batch)
+            if not result["enabled"]:
+                return False
+            with _LOCK:
+                for task in batch:
+                    if store.sheet_outbox.get(task["id"]) == task:
+                        store.sheet_outbox.pop(task["id"], None)
+                store.save()
+        _SHEETS_ERROR = ""
+        return True
+    except Exception as exc:
+        # Only our fixed error codes are safe to expose; transport errors can
+        # include request data. The bot's board and marks remain saved as before.
+        code = str(exc) if isinstance(exc, razdachi_sheets.SheetSyncError) else type(exc).__name__
+        if code != _SHEETS_ERROR:
+            logger.warning("razdachi sheets: %s", code)
+        _SHEETS_ERROR = code
+        return False
+
+
+def _sheets_loop() -> None:
+    while razdachi_sheets.enabled():
+        _sheets_cycle()
+        time.sleep(30)
+
+
+def _start_sheets_sync() -> None:
+    global _SHEETS_THREAD
+    if not razdachi_sheets.enabled():
+        return
+    with _LOCK:
+        if _SHEETS_THREAD and _SHEETS_THREAD.is_alive():
+            return
+        _SHEETS_THREAD = threading.Thread(target=_sheets_loop, daemon=True, name="razdachi-sheets")
+        _SHEETS_THREAD.start()
+
+
 def start() -> bool:
     global _STARTED, _STORE, _MODE
     token = _token()
@@ -1834,6 +1909,7 @@ def start() -> bool:
                 actions.extend(refresh(_STORE, task))
             _STARTED = True
         _apply(token, _STORE, {}, actions)
+    _start_sheets_sync()
     try:
         if _arm_webhook(token):
             threading.Thread(target=_webhook_watch, daemon=True, name="razdachi-hook").start()
