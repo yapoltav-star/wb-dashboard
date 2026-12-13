@@ -11,13 +11,13 @@ import razdachi_bot as bot
 import razdachi_sheets as sheets
 from test_razdachi_flow import TelegramHarness
 
-HEADERS = ["дата", "артикул", "откуда", "Ссылка на конкурента", "Ключевой запрос",
+HEADERS = ["Кабинет","Тип","дата", "артикул", "откуда", "Ссылка на конкурента", "Ключевой запрос",
            "Менеджер", "Отзыв/Оценка", "Цена вб", "Цена покупателя", "Кэш руб.",
            "Ник покупателя", "Выплата дата", "ДАТА ВЫПЛАТЫ"]
 
 
 def task(**changes):
-    result = {"id": "t1", "created_at": "2026-12-09T12:00:00+03:00", "status": "closed",
+    result = {"title":"052_S12_middle_gold", "closed_at":"2026-12-09T01:00:00+03:00","id": "t1", "created_at": "2026-12-09T12:00:00+03:00", "status": "closed",
               "planned_date": "2026-12-08", "nm": "941630654", "channel": "competitor",
               "query": "1810372670", "keyword": "смарт часы женские",
               "marks": [{"chat_id": 2, "name": "Маша", "qty": 3, "username": "not_a_name"}]}
@@ -54,7 +54,11 @@ class FakeGoogle:
     def request(self, method, url, **kwargs):
         self.calls.append((method, url, copy.deepcopy(kwargs)))
         if method == "GET" and "/values/" not in url:
-            return Response({"sheets": [{"properties": {"sheetId": sheets.SHEET_ID,
+            rules = {0:["ВБ ПВС"], 1:["товар"], 3:["052_S12_middle_gold"], 4:["Поиск","РП"], 7:["Маша","Мария","Ольга"]}
+            table = {"range":{"endRowIndex":len(self.rows)}, "columnProperties":[
+                {"columnIndex":i,"dataValidationRule":{"condition":{"type":"ONE_OF_LIST","values":[
+                {"userEnteredValue":v} for v in opts]}}} for i,opts in rules.items()]}
+            return Response({"sheets": [{"tables":[table],"properties": {"sheetId": sheets.SHEET_ID,
                 "title": "Отчет кешбек часы декабрь", "sheetType": "GRID",
                 "gridProperties": {"rowCount": len(self.rows), "columnCount": self.width}}}]})
         if method == "GET":
@@ -119,6 +123,9 @@ class FakeGoogle:
                 while len(rows[row]) <= col:
                     rows[row].append("")
                 rows[row][col] = value.get("numberValue", value.get("stringValue", ""))
+            elif "deleteDeveloperMetadata" in request:
+                mid = request["deleteDeveloperMetadata"]["dataFilter"]["developerMetadataLookup"]["metadataId"]
+                metadata = [m for m in metadata if m["metadataId"] != mid]
             elif "createDeveloperMetadata" in request:
                 item = request["createDeveloperMetadata"]["developerMetadata"]
                 if any(m["metadataId"] == item["metadataId"] for m in metadata):
@@ -159,36 +166,36 @@ class SheetWriterTest(unittest.TestCase):
         self.writer.sync([t])
         rows = self.google.exported()
         self.assertEqual(len(rows), 2)
-        self.assertEqual({row[5] for row in rows}, {"Маша", "Ольга"})
+        self.assertEqual({row[7] for row in rows}, {"Маша", "Ольга"})
         for row in rows:
-            self.assertEqual(row[:5], [46364, "941630654", "через конкурента", "1810372670", "смарт часы женские"])
-            self.assertEqual(row[6:], [])
+            self.assertEqual(row[:7], ["ВБ ПВС","товар",46364, "052_S12_middle_gold", "РП", "1810372670", "смарт часы женские"])
+            self.assertEqual(row[8:], [])
         self.assertEqual(t, before)
         self.assertEqual(self.google.rows[1][7], 900)
 
-    def test_empty_date_and_unmarked_close_remain_blank(self):
+    def test_missing_date_uses_closure_and_manager_stays_blank(self):
         self.writer.sync([task(planned_date="", marks=[])])
-        self.assertEqual(self.google.exported()[0][0], "")
-        self.assertEqual(self.google.exported()[0][5], "")
+        self.assertEqual(self.google.exported()[0][2], 46365)
+        self.assertEqual((self.google.exported()[0]+[""]*8)[7], "")
         self.assertEqual(len(self.google.exported()), 1)
 
     def test_sku_fallback_and_both_channel_types(self):
-        self.writer.sync([task(nm="")])
-        self.assertEqual(self.google.exported()[0][1], "1810372670")
-        self.writer.sync([task(nm="", channel="keyword", query="apple watch", keyword="obsolete")])
-        self.assertEqual(self.google.exported()[0][1:5], ["", "по ключу", "", "apple watch"])
+        self.writer.sync([task(title="unknown")])
+        self.assertEqual(self.google.exported()[0][3], "")
+        self.writer.sync([task(title="unknown", channel="keyword", query="apple watch", keyword="obsolete")])
+        self.assertEqual(self.google.exported()[0][3:7], ["", "Поиск", "", "apple watch"])
 
     def test_repeat_close_updates_only_bot_cells_preserves_manual_cells_and_renames(self):
         self.writer.sync([task()])
         row = self.google.metadata[0]["location"]["dimensionRange"]["startIndex"]
         self.google.rows[row] += ["оценка", 3000, 1000, 2000, "@buyer", "дата", "вручную"]
-        tail = self.google.rows[row][6:]
+        tail = self.google.rows[row][8:]
         changed = task(planned_date="2026-12-09", nm="999999999", channel="keyword", query="=literal",
                        marks=[{"chat_id": 2, "name": "Мария", "qty": 3}])
         self.writer.sync([changed])
         self.assertEqual(len(self.google.metadata), 1)
-        self.assertEqual(self.google.exported()[0][:6], [46365, "999999999", "по ключу", "", "=literal", "Мария"])
-        self.assertEqual(self.google.exported()[0][6:], tail)
+        self.assertEqual(self.google.exported()[0][2:8], [46365, "052_S12_middle_gold", "Поиск", "", "=literal", "Мария"])
+        self.assertEqual(self.google.exported()[0][8:], tail)
         writes = len(self.google.writes())
         self.writer.sync([changed])
         self.assertEqual(len(self.google.writes()), writes)
@@ -210,9 +217,9 @@ class SheetWriterTest(unittest.TestCase):
             {"insertDimension": {"range": sheets.row_range(1), "inheritFromBefore": False}}
         ]})
         self.google.rows[1] = ["someone else's row"]
-        self.writer.sync([task(nm="123456789")])
+        self.writer.sync([task(title="unknown")])
         self.assertEqual(self.google.rows[1], ["someone else's row"])
-        self.assertEqual(self.google.exported()[0][1], "123456789")
+        self.assertEqual(self.google.exported()[0][3], "")
 
     def test_lost_response_retries_without_duplicates(self):
         self.google.fail_after_commit = True
@@ -233,8 +240,8 @@ class SheetWriterTest(unittest.TestCase):
     def test_missing_optional_columns_do_not_create_columns(self):
         google = FakeGoogle(["дата", "артикул", "откуда", "Менеджер"])
         google.rows[1] = ["old", "old", "old", "old"]
-        sheets.GoogleSheet(google).sync([task()])
-        self.assertEqual(google.exported()[0], [46364, "941630654", "через конкурента", "Маша"])
+        with self.assertRaises(sheets.SheetSyncError):
+            sheets.GoogleSheet(google).sync([task()])
         self.assertEqual(google.width, 4)
 
     def test_header_changes_and_invalid_date_fail_before_writing(self):
@@ -250,21 +257,21 @@ class SheetWriterTest(unittest.TestCase):
         self.google.rows[-1] = ["", "", "", "", "", "", "=SUM(H2:H9)"]
         self.writer.sync([task()])
         self.assertEqual(self.google.rows[9][6], "=SUM(H2:H9)")
-        self.assertEqual(len(self.google.rows), 11)
-        self.assertEqual(self.google.exported()[0][6:], [])
+        self.assertEqual(len(self.google.rows), 10)
+        self.assertEqual(self.google.exported()[0][8:], [])
 
-    def test_auto_extended_formula_is_cleared_only_on_new_row(self):
-        self.google.auto_fill_inserted_formula = True
-        before = copy.deepcopy(self.google.rows[1])
+    def test_prefilled_gap_and_manual_fields(self):
+        self.google.rows[2] = [""]*7 + ["Маша"]
+        self.google.rows[3] = ["ВБ ПВС"] + [""]*7 + ["ручное"]
+        self.google.rows[4] = [""]*3 + ["занято"]
         self.writer.sync([task()])
-        self.assertEqual(self.google.rows[1], before)
-        self.assertEqual(self.google.exported()[0][6:], [])
+        self.assertEqual(self.google.rows[3][7:], ["Маша","ручное"])
+        self.assertEqual(self.google.rows[4][3], "занято")
 
-    def test_batch_larger_than_remaining_grid_appends_valid_rows(self):
-        self.writer.sync([task(id=f"t{i}") for i in range(10)])
-        self.assertEqual(len(self.google.exported()), 10)
-        self.assertEqual(len(self.google.rows), 20)
-        self.assertEqual(self.google.rows[1][7], 900)
+    def test_full_template_fails_atomically(self):
+        with self.assertRaises(sheets.SheetSyncError):
+            self.writer.sync([task(id=f"t{i}") for i in range(10)])
+        self.assertFalse(self.google.writes())
 
     def test_disabled_means_zero_reads_auth_and_writes_even_with_credentials(self):
         for flag in ("", "0", "false", "true"):
@@ -350,7 +357,7 @@ class SheetOutboxTest(TelegramHarness):
         self.create(plan="2")
         self.callback(1, "close:t1")
         self.cycle()
-        self.assertEqual(self.google.exported()[0][5], "")
+        self.assertEqual((self.google.exported()[0]+[""]*8)[7], "")
         # History trimming must not remove exported historical rows.
         self.store.tasks = []
         self.store.save()
@@ -388,7 +395,7 @@ class SheetOutboxTest(TelegramHarness):
         self.assertEqual(self.saved["sheet_outbox"]["t1"]["status"], "closed")
         self.assertTrue(self.cycle())
         self.assertEqual(len(self.google.exported()), 1)
-        self.assertEqual(self.google.exported()[0][5], "Маша")
+        self.assertEqual(self.google.exported()[0][7], "Маша")
 
 
 class GoogleAuthTest(unittest.TestCase):

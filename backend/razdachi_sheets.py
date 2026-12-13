@@ -5,18 +5,19 @@ import copy
 import hashlib
 import json
 import os
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 SPREADSHEET_ID = "1y-sjC_cd1Kudmi0lbre2vC5uj4sRXPaaJ10CAfpajlo"
 SHEET_ID = 2007847669
 METADATA_KEY = "razdachi_team_bot_row_v1"
 HEADERS = {
-    "date": "дата", "sku": "артикул", "channel": "откуда",
+    "office": "кабинет", "kind": "тип", "date": "дата", "sku": "артикул", "channel": "откуда",
     "competitor": "ссылка на конкурента", "key": "ключевой запрос",
     "person": "менеджер",
 }
-REQUIRED = {"date", "sku", "channel", "person"}
+REQUIRED = set(HEADERS)
 
 
 class SheetSyncError(RuntimeError):
@@ -30,9 +31,9 @@ def enabled() -> bool:
 def task_snapshot(task: dict) -> dict:
     """Use this bot's field names, without changing its stored tasks or marks."""
     result = {key: copy.deepcopy(task.get(key)) for key in (
-        "id", "created_at", "status", "planned_date", "nm", "channel", "query", "keyword",
+        "id", "created_at", "status", "closed_at", "title", "seller_name", "give_date", "channel_value", "search_key", "planned_date", "nm", "channel", "query", "keyword",
     )}
-    result["marks"] = [{key: copy.deepcopy(mark.get(key)) for key in ("chat_id", "name", "qty")}
+    result["marks"] = [{key: copy.deepcopy(mark.get(key)) for key in ("chat_id", "name", "qty", "at")}
                        for mark in task.get("marks") or []]
     return result
 
@@ -70,24 +71,36 @@ def column_map(headers: list) -> dict:
     return result
 
 
-def desired_rows(task: dict, columns: dict) -> dict:
+def desired_rows(task: dict, columns: dict, options: dict) -> dict:
     if task.get("status") != "closed":
         return {}
     channel = task.get("channel")
     if channel not in ("keyword", "competitor"):
         raise SheetSyncError("unknown_channel")
-    day = str(task.get("planned_date") or "").strip()
+    day = str(task.get("give_date") or task.get("planned_date") or "").strip()
+    if not day:
+        stamp = task.get("closed_at") or max((m.get("at") or "" for m in task.get("marks", [])), default="")
+        if not stamp:
+            raise SheetSyncError("missing_close_date")
+        day = datetime.fromisoformat(stamp).astimezone(ZoneInfo("Europe/Moscow")).date().isoformat()
     try:
         day_value = (date.fromisoformat(day) - date(1899, 12, 30)).days if day else ""
     except ValueError:
         raise SheetSyncError("invalid_giveaway_date") from None
-    query = str(task.get("query") or "")
+    query = str(task.get("channel_value") or task.get("query") or "")
+    seller = str(task.get("seller_name") or task.get("title") or "").strip()
+    def choice(key, wanted):
+        return next((v for v in options[key] if v.casefold() == wanted.casefold()), "")
+    source = choice("channel", "поиск" if channel == "keyword" else "РП")
+    if not source or "ВБ ПВС" not in options["office"] or "товар" not in options["kind"]:
+        raise SheetSyncError("missing_dropdown_choice")
     common = {
         "date": day_value,
-        "sku": str(task.get("nm") or (query if channel == "competitor" else "")),
-        "channel": "по ключу" if channel == "keyword" else "через конкурента",
+        "office": "ВБ ПВС", "kind": "товар",
+        "sku": seller if seller in options["sku"] and not seller.isdigit() else "",
+        "channel": source,
         "competitor": query if channel == "competitor" else "",
-        "key": query if channel == "keyword" else str(task.get("keyword") or ""),
+        "key": query if channel == "keyword" else str(task.get("search_key") or task.get("keyword") or ""),
     }
     people = {}
     for mark in task.get("marks") or []:
@@ -102,7 +115,7 @@ def desired_rows(task: dict, columns: dict) -> dict:
         people["unmarked"] = ""
     identity = task_identity(task)
     return {f"{identity}/{person}": {columns[key]: value for key, value in
-            dict(common, person=name).items() if key in columns}
+            dict(common, person=choice("person", name)).items() if key in columns}
             for person, name in sorted(people.items())}
 
 
@@ -140,74 +153,62 @@ def cell_update(row: int, column: int, value, date_column: int) -> dict:
     }}
 
 
-def plan_requests(tasks: list, values: list, metadata: list, row_count: int) -> list:
-    """Pure planner: inspect headers and owned row tags, then change only those rows."""
-    columns = column_map(values[0] if values else [])
-    task_ids = {task_identity(task) for task in tasks}
-    wanted = {}
-    for task in tasks:
-        wanted.update(desired_rows(task, columns))
-    owned, occupied = {}, set()
+REPAIR_IDS = ("16849ec188fce1e532825f019a6fc503", "2b5d4e292a41e83af3111657fbe3972d",
+              "e8663afd29710c0dcf4680b90d0ec715", "211f4805d8e2b07447d2aecee84e8698")
+
+
+def plan_requests(tasks, values, metadata, row_count, options, repair=False):
+    cols = column_map(values[0])
+    def get(row, col):
+        return values[row][col] if row < len(values) and col < len(values[row]) else ""
+    tags, occupied = {}, set()
     for item in metadata:
-        location = item.get("location", {}).get("dimensionRange", {})
-        if item.get("metadataKey") != METADATA_KEY or location.get("sheetId") != SHEET_ID:
+        loc = item["location"].get("dimensionRange", {})
+        if loc.get("sheetId") != SHEET_ID or item["metadataKey"] != METADATA_KEY:
             continue
-        identity = item.get("metadataValue", "")
-        if identity.split("/")[0] not in task_ids:
-            continue
-        row = location.get("startIndex", -1)
-        if (location.get("dimension") != "ROWS" or row < 1 or row >= row_count
-                or location.get("endIndex") != row + 1 or identity in owned or row in occupied):
+        row, key = loc["startIndex"], item["metadataValue"]
+        if row < 1 or key in tags or row in occupied or loc != row_range(row):
             raise SheetSyncError("ambiguous_row_metadata")
-        owned[identity] = row
+        tags[key] = (row, item["metadataId"])
         occupied.add(row)
-
+    free = (i for i in range(1, row_count) if i not in occupied and
+            all(not str(get(i, cols[k]) or "").strip() for k in ("sku", "person")))
     requests = []
-    for identity, cells in wanted.items():
-        if identity not in owned:
-            continue
-        row = owned[identity]
-        current = values[row] if row < len(values) else []
-        for column, value in sorted(cells.items()):
-            existing = current[column] if column < len(current) else ""
-            if existing != value:
-                requests.append(cell_update(row, column, value, columns["date"]))
-
-    deleted = sorted((row for identity, row in owned.items() if identity not in wanted), reverse=True)
-    requests.extend({"deleteDimension": {"range": row_range(row)}} for row in deleted)
-    added = [(identity, cells) for identity, cells in wanted.items() if identity not in owned]
-    if not added:
-        return requests
-    # Insert new, empty rows after ALL existing values/formulas, including fields
-    # filled by people. Never repurpose a seemingly empty date/article cell.
-    last_used = max([len(values) - 1, *occupied], default=0)
-    insertion = max(1, last_used + 1 - sum(row <= last_used for row in deleted))
-    remaining_count = row_count - len(deleted)
-    if insertion + len(added) <= remaining_count:
-        requests.append({"insertDimension": {"range": {
-            "sheetId": SHEET_ID, "dimension": "ROWS", "startIndex": insertion,
-            "endIndex": insertion + len(added)}, "inheritFromBefore": True}})
-    else:
-        # insertDimension requires a bounded range inside the current grid.
-        # If there is not enough trailing space, append beyond the grid instead.
-        insertion = remaining_count
-        requests.append({"appendDimension": {"sheetId": SHEET_ID, "dimension": "ROWS",
-                                               "length": len(added)}})
-    for offset, (identity, cells) in enumerate(added):
-        row = insertion + offset
-        # Sheets can extend neighbouring formulas into inserted rows. Clear
-        # values on this new row only before filling the bot-owned columns.
-        requests.append({"updateCells": {
-            "range": {"sheetId": SHEET_ID, "startRowIndex": row, "endRowIndex": row + 1},
-            "rows": [], "fields": "userEnteredValue",
-        }})
-        requests.extend(cell_update(row, column, value, columns["date"])
-                        for column, value in sorted(cells.items()))
-        requests.append({"createDeveloperMetadata": {"developerMetadata": {
-            "metadataId": metadata_id(identity), "metadataKey": METADATA_KEY,
-            "metadataValue": identity, "visibility": "DOCUMENT",
-            "location": {"dimensionRange": row_range(row)},
-        }}})
+    for task in tasks:
+        prefix = task_identity(task) + "/"
+        wanted = desired_rows(task, cols, options)
+        existing = {k:v for k,v in tags.items() if k.startswith(prefix)}
+        for key in dict.fromkeys([*existing, *wanted]):
+            old, mid = existing.get(key, (None, metadata_id(key)))
+            if repair and (old is None or key not in wanted or
+                           get(old, cols["channel"]) not in ("по ключу", "через конкурента") or
+                           str(get(old, cols["sku"])) != str(task.get("nm"))):
+                continue
+            if repair:
+                manager = get(old, cols["person"])
+                if manager in options["person"]:
+                    wanted[key][cols["person"]] = manager
+            if old is not None and (repair or key not in wanted):
+                for k,c in cols.items():
+                    if k != "office" and get(old,c) != "":
+                        requests.append(cell_update(old,c,"",cols["date"]))
+                if key not in wanted:
+                    requests.append({"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataId":mid}}}})
+                    continue
+            row = next(free, None) if repair or old is None else old
+            if row is None:
+                raise SheetSyncError("no_free_template_row")
+            for c,v in sorted(wanted[key].items()):
+                if get(row,c) != v:
+                    requests.append(cell_update(row,c,v,cols["date"]))
+            location = {"dimensionRange":row_range(row)}
+            if old is None:
+                requests.append({"createDeveloperMetadata":{"developerMetadata":{
+                    "metadataId":mid,"metadataKey":METADATA_KEY,"metadataValue":key,
+                    "visibility":"DOCUMENT","location":location}}})
+            elif repair:
+                requests.append({"updateDeveloperMetadata":{"dataFilters":[{"developerMetadataLookup":{"metadataId":mid}}],
+                    "developerMetadata":{"location":location},"fields":"location"}})
     return requests
 
 
@@ -251,10 +252,10 @@ class GoogleSheet:
             raise SheetSyncError(f"google_http_{response.status_code}")
         return response.json()
 
-    def sync(self, tasks: list) -> dict:
+    def sync(self, tasks: list, repair=False) -> dict:
         if not enabled():
             return {"enabled": False, "requests": 0}
-        document = self.request("GET", params={"fields": "sheets.properties"})
+        document = self.request("GET", params={"fields": "sheets(properties,tables)"})
         properties = next((s["properties"] for s in document.get("sheets", [])
                            if s["properties"]["sheetId"] == SHEET_ID), None)
         if not properties or properties.get("sheetType", "GRID") != "GRID":
@@ -276,11 +277,26 @@ class GoogleSheet:
             values.pop()
         # Validate before even planning a mutation; optional key/competitor columns
         # may be absent, but are never created by this integration.
-        column_map(values[0] if values else [])
+        cols = column_map(values[0] if values else [])
+        table = next(t for sh in document["sheets"] if sh["properties"]["sheetId"] == SHEET_ID
+                     for t in sh.get("tables", []) if not t["range"].get("startRowIndex") and not t["range"].get("startColumnIndex"))
+        height = min(height, table["range"]["endRowIndex"])
+        rules = {c.get("columnIndex",0): c.get("dataValidationRule",{}).get("condition",{})
+                 for c in table["columnProperties"]}
+        options = {}
+        for key in ("office","kind","sku","channel","person"):
+            rule = rules.get(cols[key], {})
+            choices = [x["userEnteredValue"] for x in rule.get("values", [])]
+            if rule.get("type") == "ONE_OF_RANGE":
+                area = choices[0].removeprefix("=").replace("$","")
+                choices = [str(x) for line in self.request("GET","/values/"+quote(area,safe="")).get("values",[]) for x in line if x]
+            elif rule.get("type") != "ONE_OF_LIST":
+                raise SheetSyncError("missing_dropdown_rule")
+            options[key] = choices
         metadata = self.request("POST", "/developerMetadata:search", json={"dataFilters": [
             {"developerMetadataLookup": {"metadataKey": METADATA_KEY, "visibility": "DOCUMENT"}}
         ]}).get("matchedDeveloperMetadata", [])
-        requests = plan_requests(tasks, values, [item["developerMetadata"] for item in metadata], height)
+        requests = plan_requests(tasks, values, [item["developerMetadata"] for item in metadata], height, options, repair)
         if requests:
             self.request("POST", ":batchUpdate", json={"requests": requests})
         return {"enabled": True, "requests": len(requests)}

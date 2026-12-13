@@ -233,6 +233,7 @@ def close_if_complete(task: dict) -> bool:
     plan = int(task.get("plan") or 0)
     if task.get("status") == "open" and plan > 0 and total_qty(task) >= plan:
         task["status"] = "closed"
+        task["closed_at"] = moscow_now().isoformat()
         return True
     return False
 
@@ -1271,6 +1272,8 @@ def on_callback(store: Store, sessions: dict, chat_id: int, data: str, message_i
     if op == "close":
         if not task or not is_setter(user["name"]):
             return [alert("Закрывает тот, кто ставит задачи.", True)]
+        if task["status"] != "closed":
+            task["closed_at"] = store.now().isoformat()
         task["status"] = "closed"
         store.save()
         return refresh(store, task) + [alert("Закрыл.")]
@@ -1279,6 +1282,7 @@ def on_callback(store: Store, sessions: dict, chat_id: int, data: str, message_i
         if not task or not is_setter(user["name"]):
             return [alert("Возвращает тот, кто ставит задачи.", True)]
         task["status"] = "open"
+        task.pop("closed_at", None)
         store.save()
         return refresh(store, task) + [alert("Снова в работе.")]
 
@@ -1846,7 +1850,17 @@ def _sheets_cycle() -> bool:
                 loaded = store.pull()
                 if not loaded and _remote_headers():
                     raise razdachi_sheets.SheetSyncError("bot_state_unavailable")
-                batch = copy.deepcopy(list(store.sheet_outbox.values())[:10])
+                batch = [razdachi_sheets.task_snapshot(store.task(k) or v)
+                         for k,v in list(store.sheet_outbox.items())[:10]]
+                repair_key = "december_template_20261213"
+                if not batch and repair_key not in store.migrations:
+                    archive = {razdachi_sheets.task_identity(t): t for t in store.tasks
+                               if t.get("created_at") and t.get("status") == "closed"}
+                    fixes = [archive[k] for k in razdachi_sheets.REPAIR_IDS if k in archive]
+                    if fixes:
+                        writer.sync(fixes, repair=True)
+                        store.migrations.add(repair_key)
+                        store.save()
             if not batch:
                 _SHEETS_ERROR = ""
                 return False
@@ -1855,7 +1869,7 @@ def _sheets_cycle() -> bool:
                 return False
             with _LOCK:
                 for task in batch:
-                    if store.sheet_outbox.get(task["id"]) == task:
+                    if task["id"] in store.sheet_outbox:
                         store.sheet_outbox.pop(task["id"], None)
                 store.save()
         _SHEETS_ERROR = ""

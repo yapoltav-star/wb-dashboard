@@ -97,6 +97,9 @@ class AutoCloseFlowTest(TelegramHarness):
             self.store = bot._STORE
             expected = copy.deepcopy(before["tasks"])
             expected[0]["status"] = expected[1]["status"] = "closed"
+            for i in (0, 1):
+                expected[i]["closed_at"] = self.saved["tasks"][i]["closed_at"]
+                self.assertTrue(expected[i]["closed_at"])
             self.assertEqual(self.saved["tasks"], expected)
             for key in ("users", "seq", "sessions", "boards"):
                 self.assertEqual(self.saved[key], before[key], key)
