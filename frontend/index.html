@@ -1192,7 +1192,8 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <div class="page" id="page-rating-workspace">
   <div class="toolbar" style="flex-wrap:wrap">
     <h2 style="font-size:20px;margin:0">Рейтинг товаров</h2>
-    <button class="action-btn primary" id="rwUploadButton" onclick="document.getElementById('rwReportFile').click()">Загрузить отчёт WB</button>
+    <select id="rwSource" aria-label="Источник оценок" onchange="loadRatingWorkspace()"><option value="api">WB API · 365 дней</option><option value="excel">Отчёты Excel</option></select>
+    <button class="action-btn primary" id="rwUploadButton" hidden onclick="document.getElementById('rwReportFile').click()">Загрузить отчёт WB</button>
     <input type="file" id="rwReportFile" accept=".xlsx" hidden onchange="rwUploadReport(this)">
     <button class="action-btn" id="rwSyncWBGroups" onclick="rwSyncWBGroups()" title="Обновить составы на сайте по текущим склейкам WB. Карточки WB не изменяются.">Сверить склейки с WB</button>
     <button class="action-btn" onclick="loadRatingWorkspace(true)">↻ Обновить данные</button>
@@ -1211,7 +1212,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <span id="rwCompositionHint" class="section-sub"></span>
   </div>
   <div class="cards" id="rwCards"></div>
-  <div class="section-sub" style="margin-bottom:16px;line-height:1.6">Загрузите Excel из WB → «Оценка товара». Сценарий использует оценки 1★–5★ из отчёта: исключённые и не прошедшие модерацию уже не входят в эту разбивку. Отложенные показываются отдельно. Рейтинг WB и среднее за период — разные показатели; прогноз не учитывает веса оценок WB.</div>
+  <div class="section-sub" style="margin-bottom:16px;line-height:1.6">Среднее и прогноз рассчитаны без весов WB. В режиме API учитываются оценки из доступных отзывов за 365 дней, включая архив. Исключения WB в этой разбивке неизвестны.</div>
   <div id="rwReportInfo" class="section-sub" style="margin-bottom:16px;line-height:1.6"></div>
   <div style="background:var(--wb-surface);border:1px solid var(--wb-border);padding:20px;border-radius:12px;margin-bottom:20px">
     <h3 style="margin:0 0 16px">Сценарий по оценкам</h3>
@@ -2206,7 +2207,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
   </div>
 </div>
 
-<script src="/static/rating-workspace.js?v=delete-groups-20261121"></script>
+<script src="/static/rating-workspace.js?v=year-api-20261214"></script>
 <script>
 // Same-origin на Railway и на своём домене; локально — прямой URL Railway.
 const RAILWAY_URL = (typeof location !== 'undefined' && location.hostname

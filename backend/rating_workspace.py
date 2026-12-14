@@ -33,25 +33,20 @@ def register_rating_workspace(app, deps):
                 if not report_state['loaded']:
                     report_state['items'] = api['get_setting_json']('rating_workspace_reports', {}) or {}
                     report_state['loaded'] = True
-            response = api['_dash_rpc']('get_article_stats', {}, 30)
-            response.raise_for_status()
-            evidence = response.json()
-            mapping = api['build_nm_to_vendor_map']()
-            by_nm = {str(nm): {'nm_id': str(nm), 'article': article,
-                     'stars': {str(star): 0 for star in range(1, 6)}, 'wb_rating': None}
-                     for nm, article in mapping.items()}
-            for card in (api['get_setting_json']('rating_workspace_wb_cards', []) or []):
-                nm = card['nm_id']
-                by_nm.setdefault(nm, {'nm_id':nm, 'article':card['article'], 'stars':{}, 'wb_rating':None})
-            for row in evidence:
-                nm = str(row.get('nm_id') or '')
-                if not nm.isdigit():
-                    continue
-                item = by_nm.setdefault(nm, {'nm_id': nm, 'article': row.get('article') or nm,
-                        'stars': {str(star): 0 for star in range(1, 6)}, 'wb_rating': None})
-                for star in range(1, 6):
-                    item['stars'][str(star)] += int(row.get('r'+str(star)) or 0)
+            from rating_year import fetch_rating_year
             now = api['_msk_now']()
+            counts, start, end = fetch_rating_year(api, now)
+            mapping = {str(n):a for n,a in api['build_nm_to_vendor_map']().items()}
+            for card in (api['get_setting_json']('rating_workspace_wb_cards', []) or []):
+                mapping.setdefault(str(card['nm_id']), card['article'])
+            for nm, row in counts.items():
+                mapping.setdefault(nm, row['article'])
+            by_nm = {}
+            for nm, article in mapping.items():
+                stars = counts.get(nm, {}).get('stars', dict.fromkeys('12345', 0))
+                by_nm[nm] = {'nm_id':nm, 'article':article or nm, 'stars':stars,
+                    'report':{'source':'wb_api','period_from':start,'period_to':end,
+                              'total':sum(stars.values()), 'stars':stars}}
             ids = [int(nm) for nm in by_nm]
             official = {}
             # Existing seller-token Sales Funnel API; never import another shop's ratings.
@@ -73,7 +68,7 @@ def register_rating_workspace(app, deps):
                          for g in response.json()}
             data = {'products': sorted(by_nm.values(), key=lambda p: p['article']), 'groups': saved,
                     'updated_at': now.strftime('%d.%m.%Y %H:%M'),
-                    'feedback_sync': api['get_setting_raw']('last_sync', None),
+                    'source':'wb_api', 'period_from':start, 'period_to':end,
                     'wb_available': any(p['wb_rating'] is not None for p in by_nm.values())}
             with lock:
                 if cache['group_revision'] != revision and cache['data']:
@@ -84,20 +79,24 @@ def register_rating_workspace(app, deps):
         except Exception:
             deps()['logger'].exception('Rating workspace refresh failed')
             with lock:
+                cache['ts'] = time.time()
                 cache['error'] = 'Не удалось загрузить данные рейтинга. Попробуйте обновить позже.'
         finally:
             with lock:
                 cache['syncing'] = False
 
     @app.get('/api/rating-workspace')
-    def get_workspace(refresh_data: bool = False):
+    def get_workspace(refresh_data: bool = False, excel: bool = False):
         with lock:
-            if (refresh_data or cache['data'] is None or time.time()-cache['ts'] > 600) and not cache['syncing']:
+            if (refresh_data or (cache['data'] is None and not cache['error']) or time.time()-cache['ts'] > (60 if cache['error'] else 1800)) and not cache['syncing']:
                 cache['syncing'] = True
                 cache['error'] = None
                 threading.Thread(target=refresh, daemon=True).start()
             from rating_report import apply_rating_reports
-            return apply_rating_reports({**(cache['data'] or {'groups':{}}), 'syncing': cache['syncing'], 'error': cache['error']}, report_state['items'])
+            result = {**(cache['data'] or {'groups':{}}), 'syncing':cache['syncing'], 'error':cache['error']}
+            if excel:
+                return apply_rating_reports({**result, 'source':'excel'}, report_state['items'])
+            return result
 
     @app.post('/api/rating-workspace/report')
     async def upload_workspace_report(request: Request):

@@ -41,12 +41,17 @@ class RatingWorkspaceTests(unittest.TestCase):
           'save_setting_value':lambda key,groups:saves.append((key,groups)) or True,
         }
         self.scope['register_rating_workspace'](App(),lambda:deps)
+        from unittest.mock import patch
+        year = patch('rating_year.fetch_rating_year', return_value=(
+            {'123':{'article':'Часы','stars':{'5':17,'1':2}}}, '2025-11-22','2026-11-21'))
+        year.start()
+        self.addCleanup(year.stop)
         getter=routes['GET','/api/rating-workspace'];data=getter()
         deadline=time.time()+2
         while data['syncing'] and time.time()<deadline:
             time.sleep(.01);data=getter()
-        self.assertFalse(data['syncing']);self.assertEqual(data['products'][0]['stars']['5'],0)
-        self.assertIsNone(data['products'][0]['report'])
+        self.assertFalse(data['syncing']);self.assertEqual(data['products'][0]['stars']['5'],17)
+        self.assertEqual(data['products'][0]['report']['total'],19)
         self.assertIsNone(data['products'][0]['wb_rating'])
         self.assertFalse(data['wb_available'])
         routes['POST','/api/rating-workspace/groups']({'groups':{'Новая':['123']}})
@@ -54,3 +59,18 @@ class RatingWorkspaceTests(unittest.TestCase):
         self.assertEqual(getter()['groups'],{'Новая':['123']})
 
 if __name__=='__main__':unittest.main()
+
+class YearTests(unittest.TestCase):
+    def test_pagination_moscow_midnight_and_duplicates(self):
+        from rating_year import annual_counts
+        def row(i, stamp):
+            return dict(id=str(i), createdDate=stamp, productValuation=4, productDetails={'nmId':123})
+        a,b,c = (row(i,'2025-12-14T21:00:00Z') for i in range(3))
+        old = row(4,'2025-12-14T20:59:59Z')
+        def fetch(stream, params):
+            if stream=='archive':
+                return [a,old]
+            return ([a,b,c] if stream=='true' else [b])[params['skip']:][:2]
+        data,start,end=annual_counts(fetch,datetime(2026,12,14,12),2)
+        self.assertEqual((start,end),('2025-12-15','2026-12-14'))
+        self.assertEqual(data['123']['stars']['4'],3)

@@ -23,12 +23,15 @@ function rwScenario(stars, add, remove) {
 }
 async function loadRatingWorkspace(force=false) {
   clearTimeout(rwPoll);
+  const excel=document.getElementById('rwSource').value==='excel';
+  document.getElementById('rwUploadButton').hidden=!excel;
   const status=document.getElementById('rwStatus');
   status.textContent='Загружаем рейтинги своего кабинета…';
   try {
-    const response=await fetch(`${RAILWAY_URL}/api/rating-workspace${force?'?refresh_data=true':''}`);
+    const response=await fetch(`${RAILWAY_URL}/api/rating-workspace?refresh_data=${force}&excel=${excel}`);
     const data=await response.json();
     if(!response.ok) throw new Error(data.detail || 'Ошибка загрузки');
+    if(excel !== (document.getElementById('rwSource').value==='excel')) return;
     if(data.products?.length) {
       RW=data;
       const select=document.getElementById('rwGroup'), previous=select.value;
@@ -37,7 +40,7 @@ async function loadRatingWorkspace(force=false) {
       if(!rwLoaded) { rwLoaded=true; const first=Object.keys(RW.groups)[0]; if(first) {select.value=first;rwChooseGroup();} }
       drawRatingWorkspace();
     }
-    status.textContent=data.error || (data.syncing ? 'Обновляем в фоне…' : `Получено ${data.updated_at || '—'} · отзывы синхронизированы: ${data.feedback_sync || 'дата неизвестна'}`);
+    status.textContent=data.error || (data.syncing ? 'Получаем оценки WB за год. Это может занять несколько минут…' : `Получено ${data.updated_at || '—'}`);
     if(data.syncing) rwPoll=setTimeout(()=>loadRatingWorkspace(),3000);
   } catch(error) {status.textContent=error.message;}
 }
@@ -133,7 +136,8 @@ function drawRatingWorkspace() {
   const info=document.getElementById('rwReportInfo');
   const sumReport=key=>covered.reduce((sum,p)=>sum+Number(p.report[key] || 0),0);
   const sources=[...new Set(covered.map(p=>`${p.report.filename} · загружен ${p.report.uploaded_at}`))];
-  info.textContent=!selected.length?'Выберите товары или загрузите отчёт.':!covered.length?'Для выбранных товаров ещё нет отчёта WB. Загрузите его для расчёта.':
+  const api=RW.source==='wb_api';
+  info.textContent=api ? `WB API · ${RW.period_from} — ${RW.period_to} · ${selected.length?'Оценок в составе — '+sumReport('total').toLocaleString('ru-RU'):'Выберите товары для расчёта'}` : !selected.length?'Выберите товары или загрузите отчёт.':!covered.length?'Для выбранных товаров ещё нет отчёта WB. Загрузите его для расчёта.':
     `Отчёт есть для ${covered.length} из ${selected.length} товаров. Период: ${periods.join('; ')}. Исключено: ${sumReport('excluded')}; не прошли модерацию: ${sumReport('moderation')}; отложено: ${sumReport('deferred')}. ${sources.join('; ')}${invalid.length?` Корректировки WB у ${invalid.length} товаров учтены со знаком минус.`:''}${complete?'':periods.length===1 && covered.length===selected.length?' В итоге по отдельным звёздам остались отрицательные значения — прогноз недоступен.':' Для общего расчёта загрузите отчёты за одинаковый период для всех выбранных товаров.'}`;
   const removals={};
   for(let star=1;star<=4;star++) {
@@ -147,8 +151,8 @@ function drawRatingWorkspace() {
   const wb=selected.map(p=>p.wb_rating).filter(v=>v!=null);
   const unique=[...new Set(wb)];
   const actual=selected.length && wb.length===selected.length && unique.length===1 ? format(unique[0]) : unique.length>1 ? 'Различается' : 'Нет данных';
-  document.getElementById('rwCards').innerHTML=[['Рейтинг WB по выбранным',actual],['Среднее по отчёту WB',format(base.mean)],['Прогноз сценария',format(scenario.mean)],['Оценок в расчёте',complete?format(base.total):'—']].map(([label,value])=>`<div class="card"><div class="card-l">${label}</div><div class="card-v">${value}</div></div>`).join('');
-  document.getElementById('rwForecast').textContent=!complete && invalid.length?'После учёта корректировок WB итоговые количества по отдельным звёздам отрицательные либо отчёты неполные. Для такого состава прогноз недоступен.':scenario.mean==null?'Для сценария нужны отчёты WB за одинаковый период по всем выбранным товарам.':scenario.need==null?'Расчётное округление: 5,0.':`Расчётное округление ${format(scenario.shown)} → ${format(Math.round((scenario.shown+0.1)*10)/10)}: нужно ещё ${scenario.need} оценок 5★ (порог среднего ${format(scenario.target)}).`;
+  document.getElementById('rwCards').innerHTML=[['Рейтинг WB по выбранным',actual],[api?'Среднее за 365 дней':'Среднее по отчёту WB',format(base.mean)],['Прогноз сценария',format(scenario.mean)],['Оценок в расчёте',complete?format(base.total):'—']].map(([label,value])=>`<div class="card"><div class="card-l">${label}</div><div class="card-v">${value}</div></div>`).join('');
+  document.getElementById('rwForecast').textContent=!complete && invalid.length?'После учёта корректировок WB итоговые количества по отдельным звёздам отрицательные либо отчёты неполные. Для такого состава прогноз недоступен.':scenario.mean==null && api?'Нет оценок для расчёта.':scenario.mean==null?'Для сценария нужны отчёты WB за одинаковый период по всем выбранным товарам.':scenario.need==null?'Расчётное округление: 5,0.':`Расчётное округление ${format(scenario.shown)} → ${format(Math.round((scenario.shown+0.1)*10)/10)}: нужно ещё ${scenario.need} оценок 5★ (порог среднего ${format(scenario.target)}).`;
   const exclusionPlan=Object.entries(scenario.exclusions).map(([star,count])=>`${count} × ${star}★`).join(' + ');
   if(exclusionPlan) document.getElementById('rwForecast').textContent+=` Альтернатива в сценарии: исключить ${exclusionPlan}.`;
   const q=document.getElementById('rwSearch').value.trim().toLowerCase();
@@ -161,7 +165,7 @@ function drawRatingWorkspace() {
   const products=RW.products.filter(p=>(!only || RW_SELECTED.has(p.nm_id)) && `${p.article} ${p.nm_id}`.toLowerCase().includes(q));
   document.getElementById('rwSelection').textContent=`В составе: ${selected.length} товаров`;
   const cells=p=>[5,4,3,2,1].map(star=>`<td class="num">${format(p.stars[star] || 0)}</td>`).join('');
-  document.getElementById('rwTable').innerHTML=`<div style="overflow:auto"><table class="wb-prod-tbl"><thead><tr><th>В составе</th><th>Артикул</th><th>5★</th><th>4★</th><th>3★</th><th>2★</th><th>1★</th><th>Всего</th><th>Среднее</th><th>Рейтинг WB</th><th>Исключено</th><th>Не прошли модерацию</th><th>Отложено</th><th>Период отчёта</th></tr></thead><tbody><tr class="total-row"><td></td><td>Итого выбранных</td>${complete?cells({stars}):'<td>—</td>'.repeat(5)}<td>${complete?format(base.total):'—'}</td><td>${format(base.mean)}</td><td>${rwEsc(actual)}</td><td>${complete?format(sumReport('excluded')):'—'}</td><td>${complete?format(sumReport('moderation')):'—'}</td><td>${complete?format(sumReport('deferred')):'—'}</td><td>${rwEsc(periods.join('; '))}</td></tr>${products.map(p=>{const calc=rwScenario(rwReportUsable(p.report)?p.stars:{},0,{});return `<tr><td><input type="checkbox" aria-label="Учесть ${rwEsc(p.article)}" ${RW_SELECTED.has(p.nm_id)?'checked':''} onchange="rwToggle('${p.nm_id}',this.checked)"></td><td>${rwEsc(p.article)}<div class="nmid">${p.nm_id}</div>${p.report&&!rwReportUsable(p.report)?'<div style="font-size:11px;color:var(--red)">Корректировки WB со знаком минус</div>':''}</td>${p.report?cells(p):'<td>—</td>'.repeat(5)}<td>${p.report?format(p.report.total):'—'}</td><td>${format(calc.mean)}</td><td>${format(p.wb_rating)}</td><td>${p.report?format(p.report.excluded):'—'}</td><td>${p.report?format(p.report.moderation):'—'}</td><td>${p.report?format(p.report.deferred):'—'}</td><td>${p.report?rwEsc(p.report.period_from+' — '+p.report.period_to):'Нет отчёта'}</td></tr>`;}).join('')}</tbody></table></div>`;
+  document.getElementById('rwTable').innerHTML=`<div style="overflow:auto"><table class="wb-prod-tbl"><thead><tr><th>В составе</th><th>Артикул</th><th>5★</th><th>4★</th><th>3★</th><th>2★</th><th>1★</th><th>Всего</th><th>Среднее</th><th>Рейтинг WB</th>${api?'':`<th>Исключено</th><th>Не прошли модерацию</th><th>Отложено</th>`}<th>Период</th></tr></thead><tbody><tr class="total-row"><td></td><td>Итого выбранных</td>${complete?cells({stars}):'<td>—</td>'.repeat(5)}<td>${complete?format(base.total):'—'}</td><td>${format(base.mean)}</td><td>${rwEsc(actual)}</td>${api?'':`<td>${complete?format(sumReport('excluded')):'—'}</td><td>${complete?format(sumReport('moderation')):'—'}</td><td>${complete?format(sumReport('deferred')):'—'}</td>`}<td>${rwEsc(periods.join('; '))}</td></tr>${products.map(p=>{const calc=rwScenario(rwReportUsable(p.report)?p.stars:{},0,{});return `<tr><td><input type="checkbox" aria-label="Учесть ${rwEsc(p.article)}" ${RW_SELECTED.has(p.nm_id)?'checked':''} onchange="rwToggle('${p.nm_id}',this.checked)"></td><td>${rwEsc(p.article)}<div class="nmid">${p.nm_id}</div>${p.report&&!rwReportUsable(p.report)?'<div style="font-size:11px;color:var(--red)">Корректировки WB со знаком минус</div>':''}</td>${p.report?cells(p):'<td>—</td>'.repeat(5)}<td>${p.report?format(p.report.total):'—'}</td><td>${format(calc.mean)}</td><td>${format(p.wb_rating)}</td>${api?'':`<td>${p.report?format(p.report.excluded):'—'}</td><td>${p.report?format(p.report.moderation):'—'}</td><td>${p.report?format(p.report.deferred):'—'}</td>`}<td>${p.report?rwEsc(p.report.period_from+' — '+p.report.period_to):'Нет отчёта'}</td></tr>`;}).join('')}</tbody></table></div>`;
 }
 
 async function rwSyncWBGroups() {
