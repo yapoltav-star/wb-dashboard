@@ -7868,6 +7868,7 @@ async function loadKeywords(btn){
   const data=await res.json();
   status.textContent=[start+' — '+end,query||'Все кластеры','Строк '+data.rows.length,
    data.missing.length?'Нет данных за '+data.missing.join(', '):'Все дни загружены',
+   data.rows.some(g=>!g.views&&g.clicks)?'Есть клики без показов. Для этих строк CTR и позиция недоступны.':'',
    data.sync.error||''].filter(Boolean).join(' · ');
   const frag=document.createDocumentFragment();
   for(const g of data.rows){

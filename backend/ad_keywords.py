@@ -114,6 +114,10 @@ def register(app, env):
                 data[day]=block["rows"]
                 stamps.append(block["updated"])
         vendors={**env["build_promo_nm_to_vendor"](),**env["_nm_vendor_cards_map"]()} if data else {}
+        vendors.update({int(p["nm_id"]):p["vendor_code"] for p in
+                        env["WB_PRODUCTS_CACHE"].get("products") or []
+                        if p.get("nm_id") and p.get("vendor_code")})
+        vendors.update(env["DASHBOARD_VENDOR_BY_NM"])
         rows=aggregate(data,' '.join(query.lower().split()),vendors,daily)
         return dict(sync=state.copy(),missing=[d for d in dates if d not in data],
                     updated=min(stamps,default=None),rows=rows)
