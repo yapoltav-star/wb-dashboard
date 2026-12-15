@@ -1585,6 +1585,15 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
       <button class="action-btn" id="adsSyncBtn" onclick="triggerAdsSync()">↻ Обновить</button>
     </div>
   </div>
+  <details style="margin:12px 0">
+    <summary style="cursor:pointer">Рекомендации и поиск · WB API</summary>
+    <button class="action-btn" onclick="loadZones(this)">Загрузить за выбранные даты</button> <button class="action-btn" onclick="loadZones(this,true)">Обновить из WB</button>
+    <select id="zonePick" aria-label="Зона показа" onchange="drawZones()"><option value="recommendations">Рекомендации</option><option value="search">Поиск</option></select>
+    <p id="zonesStatus" role="status">Выбери период до 31 дня</p>
+    <p>Типы конверсий показаны отдельно. ДРР рассчитан по сумме рекламных заказов в строке. После смены дат загрузи зоны заново.</p>
+    <div style="overflow:auto;max-height:55vh"><table style="white-space:nowrap"><thead><tr><th>Артикул продавца</th><th>WB</th><th>Кампания</th><th>Тип заказа</th><th>Расход ₽</th><th>Показы</th><th>Клики</th><th>CPC ₽</th><th>Корзины</th><th>Заказы</th><th>Заказ ₽</th><th>ДРР</th></tr></thead><tbody id="zoneBody"></tbody></table></div>
+  </details>
+
   <div class="cards" id="adsCards"></div>
   <div id="adsRoot"><div class="loading"><div class="spinner"></div><span>Загружаем статистику рекламы...</span></div></div>
 </div>
@@ -7833,6 +7842,57 @@ async function sendAdsDrrTask(campaignId, btn) {
     alert('Не отправилось: ' + (e.message || e));
     if(btn) { btn.disabled = false; btn.textContent = prev; }
   }
+}
+
+let zoneRows=[],zonePeriod='';
+async function loadZones(btn,refresh=false){
+ const out=document.getElementById('zonesStatus');
+ if(!adsDrpFrom||!adsDrpTo){out.textContent='Выбери даты';return}
+ const start=adsDayKey(adsDrpFrom),end=adsDayKey(adsDrpTo);
+ const url=RAILWAY_URL+'/api/ads/placements?'+new URLSearchParams({start,end});
+ zoneRows=[];zonePeriod=start+' — '+end;drawZones();
+ const buttons=btn.parentElement.querySelectorAll('button');
+ buttons.forEach(b=>b.disabled=true);
+ out.textContent=zonePeriod+' · Запрос WB';
+ try{
+  const req=async(method,suffix='')=>{
+   const res=await fetch(url+suffix,{method,cache:'no-store'});
+   if(!res.ok)throw Error('HTTP '+res.status);
+   return res.json();
+  };
+  let data=await req('POST','&refresh='+refresh);
+  while(data.status==='loading'||data.status==='ready'&&!data.rows){
+   if(data.status==='loading'){
+    out.textContent=zonePeriod+' · Кампаний '+data.done+' из '+(data.total||'…');
+    await new Promise(resolve=>setTimeout(resolve,5000));
+   }
+   data=await req('GET');
+  }
+  if(data.status!=='ready')throw Error(data.error||'Нет отчёта или сервер занят');
+  if(data.rows.some(r=>r.currency && r.currency!=='RUB'))throw Error('Есть другая валюта');
+  zoneRows=data.rows;drawZones();
+  out.textContent=zonePeriod+' · Проверено кампаний '+data.total+' · Supabase '+data.updated.slice(0,16)+(data.warning?' · Ошибка обновления '+data.warning:'');
+ }catch(e){out.textContent=zonePeriod+' · '+e.message}
+ finally{buttons.forEach(b=>b.disabled=false)}
+}
+function drawZones(){
+ const pick=document.getElementById('zonePick'),zone=pick.value;
+ for(const z of new Set(zoneRows.map(r=>r.placement)))if(z && ![...pick.options].some(o=>o.value===z))pick.add(new Option(z,z));
+ const groups=new Map();
+ for(const r of zoneRows){
+  if(r.placement!==zone)continue;
+  const key=[r.advertId,r.nmId,r.conversionType].join('/');
+  if(!groups.has(key))groups.set(key,{...r,views:0,clicks:0,sum:0,orders:0,atbs:0,sumPrice:0});
+  const g=groups.get(key);
+  for(const k of ['views','clicks','sum','orders','atbs','sumPrice'])g[k]+=Number(r[k]||0);
+ }
+ const fmt=x=>x.toLocaleString('ru-RU',{maximumFractionDigits:2});
+ const ratio=(n,d)=>d?fmt(n/d):'—';
+ const body=[...groups.values()].sort((a,b)=>b.sum-a.sum).map(g=>{
+ const cells=[g.vendor||'Артикул не найден',g.nmId,g.advertId,g.conversionType,fmt(g.sum),fmt(g.views),fmt(g.clicks),ratio(g.sum,g.clicks),fmt(g.atbs),fmt(g.orders),ratio(g.sum,g.orders),g.sumPrice?ratio(100*g.sum,g.sumPrice)+'%':'—'];
+ return '<tr>'+cells.map(c=>'<td>'+escapeHtml(String(c))+'</td>').join('')+'</tr>';
+ });
+ document.getElementById('zoneBody').innerHTML=body.join('')||'<tr><td colspan="12">Нет строк по выбранной зоне</td></tr>';
 }
 
 function renderAds() {
