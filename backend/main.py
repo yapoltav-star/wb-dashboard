@@ -9914,6 +9914,8 @@ scheduler.add_job(sync_wb_chat_autoreply, "interval", minutes=1, id="wb_chat_aut
 from ad_zones import register as register_ad_zones
 if __name__ != "__main__":
     register_ad_zones(app, globals())
+    from ad_keywords import register as register_keywords
+    register_keywords(app, globals())
 scheduler.start()
 # Разово чистим ошибочные api-рейтинги после деплоя (item-rating ломал склейки).
 threading.Thread(target=sync_ratings_official, daemon=True).start()
@@ -10677,7 +10679,7 @@ def dashboard_data():
         return ("neg", days, r.json() if r.is_success else [])
 
     def load_settings():
-        r = _dash_get("settings?select=key,value&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*", 10)
+        r = _dash_get("settings?select=key,value&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
         out = {}
         if r.is_success:
             for row in r.json():

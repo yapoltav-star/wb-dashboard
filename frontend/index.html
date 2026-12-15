@@ -1585,6 +1585,18 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
       <button class="action-btn" id="adsSyncBtn" onclick="triggerAdsSync()">↻ Обновить</button>
     </div>
   </div>
+  <details style="margin:12px 0" ontoggle="if(this.open)setKeywordDates()">
+    <summary style="cursor:pointer">Аналитика ключей</summary>
+    <div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0">
+      <label>С <input type="date" id="kwStart"></label>
+      <label>по <input type="date" id="kwEnd"></label>
+      <input id="kwQuery" type="search" aria-label="Точное название кластера" placeholder="Все кластеры" value="смарт часы женские">
+      <label><input id="kwDaily" type="checkbox"> По дням</label>
+      <button class="action-btn" onclick="loadKeywords(this)">Сравнить</button>
+    </div>
+    <p id="kwStatus" role="status">Введи точное название кластера или оставь поле пустым. Позиция взвешена по показам. Ежедневное обновление в 07:05 МСК.</p>
+    <div style="overflow:auto;max-height:58vh"><table style="white-space:nowrap"><thead><tr><th>Артикул продавца</th><th>Кластер</th><th>Дата</th><th>Позиция</th><th>CTR, %</th><th>Показы</th><th>Клики</th><th>Корзины</th><th>Заказы</th><th>Расход, ₽</th><th>WB ID</th></tr></thead><tbody id="kwRows"></tbody></table></div>
+  </details>
   <details style="margin:12px 0">
     <summary style="cursor:pointer">Рекомендации и поиск · WB API</summary>
     <button class="action-btn" onclick="loadZones(this)">Загрузить за выбранные даты</button> <button class="action-btn" onclick="loadZones(this,true)">Обновить из WB</button>
@@ -7842,6 +7854,41 @@ async function sendAdsDrrTask(campaignId, btn) {
     alert('Не отправилось: ' + (e.message || e));
     if(btn) { btn.disabled = false; btn.textContent = prev; }
   }
+}
+
+async function loadKeywords(btn){
+ const el=id=>document.getElementById(id);
+ const status=el('kwStatus'), body=el('kwRows');
+ const start=el('kwStart').value,end=el('kwEnd').value;
+ const query=el('kwQuery').value.trim(),daily=el('kwDaily').checked;
+ btn.disabled=true;body.replaceChildren();status.textContent='Читаю данные из Supabase…';
+ try{
+  const res=await fetch(RAILWAY_URL+'/api/ads/keywords?'+new URLSearchParams({start,end,query,daily}),{cache:'no-store'});
+  if(!res.ok)throw Error(res.status===400?'Выбери от 1 до 31 дня':'HTTP '+res.status);
+  const data=await res.json();
+  status.textContent=[start+' — '+end,query||'Все кластеры','Строк '+data.rows.length,
+   data.missing.length?'Нет данных за '+data.missing.join(', '):'Все дни загружены',
+   data.sync.error||''].filter(Boolean).join(' · ');
+  const frag=document.createDocumentFragment();
+  for(const g of data.rows){
+   const tr=document.createElement('tr');
+   for(const v of [g.vendor||'Нет артикула',g.query,g.date||'Период',g.position,g.ctr,g.views,g.clicks,g.atbs,g.orders,g.spend,g.nm]){
+    const td=document.createElement('td');
+    td.textContent=v==null?'—':typeof v==='number'&&v!==g.nm?v.toLocaleString('ru-RU'):String(v);
+    tr.append(td);
+   }
+   frag.append(tr);
+  }
+  body.append(frag);
+ }catch(e){status.textContent='Ошибка загрузки · '+e.message}
+ finally{btn.disabled=false}
+}
+function setKeywordDates(){
+ const now=new Date(Date.now()+10800000);
+ for(const [id,n] of [['kwStart',6],['kwEnd',1]]){
+  const field=document.getElementById(id);
+  if(!field.value)field.value=new Date(now.getTime()-86400000*n).toISOString().slice(0,10);
+ }
 }
 
 let zoneRows=[],zonePeriod='';
