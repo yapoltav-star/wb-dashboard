@@ -123,6 +123,12 @@ def register(app, env):
         raw=env["get_setting_raw"](key)
         if raw:
             report=decode(raw)
+            vendors=env["_nm_vendor_cards_map"]()
+            if "build_promo_nm_to_vendor" in env and any(not r.get("vendor") and r.get("sum") for r in report["rows"]):
+                vendors={**env["build_promo_nm_to_vendor"](),**vendors}
+            for row in report["rows"]:
+                if not row.get("vendor"):
+                    row["vendor"]=vendors.get(int(row["nmId"])) or vendors.get(str(row["nmId"]))
             if current:
                 report["warning"]=current.get("error")
             return report

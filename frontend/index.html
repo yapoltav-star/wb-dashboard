@@ -1588,9 +1588,9 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
   <details style="margin:12px 0">
     <summary style="cursor:pointer">Рекомендации и поиск · WB API</summary>
     <button class="action-btn" onclick="loadZones(this)">Загрузить за выбранные даты</button> <button class="action-btn" onclick="loadZones(this,true)">Обновить из WB</button>
-    <select id="zonePick" aria-label="Зона показа" onchange="drawZones()"><option value="recommendations">Рекомендации</option><option value="search">Поиск</option></select>
-    <p id="zonesStatus" role="status">Выбери период до 31 дня</p>
-    <p>Типы конверсий показаны отдельно. ДРР рассчитан по сумме рекламных заказов в строке. После смены дат загрузи зоны заново.</p>
+    <select id="zonePick" aria-label="Зона показа" onchange="drawZones()"><option value="recommendation">Рекомендации</option><option value="search">Поиск</option></select>
+    <label><input id="zoneDetail" type="checkbox" onchange="drawZones()"> По типам конверсии</label> <p id="zonesStatus" role="status">Выбери период до 31 дня</p>
+    <p>Для кампаний одного товара итог включает связанные заказы. В режиме детализации типы конверсий показаны отдельно. ДРР рассчитан по сумме рекламных заказов в строке. После смены дат загрузи зоны заново.</p>
     <div style="overflow:auto;max-height:55vh"><table style="white-space:nowrap"><thead><tr><th>Артикул продавца</th><th>WB</th><th>Кампания</th><th>Тип заказа</th><th>Расход ₽</th><th>Показы</th><th>Клики</th><th>CPC ₽</th><th>Корзины</th><th>Заказы</th><th>Заказ ₽</th><th>ДРР</th></tr></thead><tbody id="zoneBody"></tbody></table></div>
   </details>
 
@@ -7878,18 +7878,25 @@ async function loadZones(btn,refresh=false){
 function drawZones(){
  const pick=document.getElementById('zonePick'),zone=pick.value;
  for(const z of new Set(zoneRows.map(r=>r.placement)))if(z && ![...pick.options].some(o=>o.value===z))pick.add(new Option(z,z));
- const groups=new Map();
+ const groups=new Map(), owners=new Map(), detail=document.getElementById('zoneDetail').checked;
+ for(const r of zoneRows){
+  if(!(r.sum>0 || r.views>0 || r.clicks>0))continue;
+  if(!owners.has(r.advertId))owners.set(r.advertId,new Map());
+  owners.get(r.advertId).set(r.nmId,r);
+ }
  for(const r of zoneRows){
   if(r.placement!==zone)continue;
-  const key=[r.advertId,r.nmId,r.conversionType].join('/');
-  if(!groups.has(key))groups.set(key,{...r,views:0,clicks:0,sum:0,orders:0,atbs:0,sumPrice:0});
+  const candidates=owners.get(r.advertId);
+  const owner=!detail && candidates?.size===1 ? candidates.values().next().value : null;
+  const key=owner?'total/'+r.advertId:[r.advertId,r.nmId,r.conversionType].join('/');
+  if(!groups.has(key))groups.set(key,{...(owner||r),conversionType:owner?"Всего WB":r.conversionType,views:0,clicks:0,sum:0,orders:0,atbs:0,sumPrice:0});
   const g=groups.get(key);
   for(const k of ['views','clicks','sum','orders','atbs','sumPrice'])g[k]+=Number(r[k]||0);
  }
  const fmt=x=>x.toLocaleString('ru-RU',{maximumFractionDigits:2});
  const ratio=(n,d)=>d?fmt(n/d):'—';
  const body=[...groups.values()].sort((a,b)=>b.sum-a.sum).map(g=>{
- const cells=[g.vendor||'Артикул не найден',g.nmId,g.advertId,g.conversionType,fmt(g.sum),fmt(g.views),fmt(g.clicks),ratio(g.sum,g.clicks),fmt(g.atbs),fmt(g.orders),ratio(g.sum,g.orders),g.sumPrice?ratio(100*g.sum,g.sumPrice)+'%':'—'];
+ const cells=[g.vendor||'Артикул не найден',g.nmId,g.advertId,g.conversionType,fmt(g.sum),fmt(g.views),fmt(g.clicks),ratio(g.sum,g.clicks),fmt(g.atbs),fmt(g.orders),g.sum?ratio(g.sum,g.orders):'—',g.sum&&g.sumPrice?ratio(100*g.sum,g.sumPrice)+'%':'—'];
  return '<tr>'+cells.map(c=>'<td>'+escapeHtml(String(c))+'</td>').join('')+'</tr>';
  });
  document.getElementById('zoneBody').innerHTML=body.join('')||'<tr><td colspan="12">Нет строк по выбранной зоне</td></tr>';
