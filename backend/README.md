@@ -46,3 +46,4 @@ ad_keywords.py — ежедневные кластеры WB, Supabase settings a
 night_bids.py — ночные ставки 055 Brown, сохранение базы в settings и контроль восстановления каждую минуту. Страница /ad-automation.
 
 ad_advisor.py — рекомендации по активным кампаниям. Личные ответы владельца CRM в боте Dashboard, журнал settings.ads_advisor_v1 и защита от повторов ad_once. Проверки в test_ad_advisor.py.
+ad_quality.py — проверка CPC полок, ДРР по всем заказам за шесть дней, остатков, динамики и истории ставок ad_bid_observed_v1. Для 046 black снижение запрещено.

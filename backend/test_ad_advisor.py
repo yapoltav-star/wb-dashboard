@@ -69,3 +69,35 @@ class Advisor(unittest.TestCase):
                 self.assertEqual(tg.call_args.args[1]['reply_markup']['inline_keyboard'],[])
                 a.callback(q,{45})
                 self.assertEqual(execute.call_count,int(answer=='yes'))
+
+    def test_real_046(self):
+        rows=[dict(date='2026-12-'+str(i+10),placement='recommendation',views=v,clicks=c,sum=s)
+              for i,(v,c,s) in enumerate([(91398,1576,5468.72),(5209,95,329.09),(3022,40,184.22),
+                  (39552,661,2002.5),(144096,2423,7201.74),(67424,1111,3368.23)])]
+        stock=dict(self.stock,dates=['2026-12-13','2026-12-14','2026-12-15'],aligned=True,
+                   orders_today=21,orders_yesterday=14,total_drr=18,cover=20)
+        check=a.quality.assess(rows,'recommendations',stock,38892880,1305432644)
+        self.assertEqual(check['cpc'],3.14)
+        self.assertEqual(len(check['blocked']),4)
+        self.assertEqual(check['views'],[39552,144096,67424])
+        self.assertIn('Отмена',a.execute({},dict(kind='bid',cid=38892880,nm=1305432644)))
+
+    def test_new_filters(self):
+        st=dict(self.stock,dates=['3','4','5'],aligned=True,total_drr=16,cover=18)
+        for row in self.rows:
+            row.update(date=str(row['date']),clicks=350)
+        def run(**kw):
+            return a.candidate(self.ad,self.rows,dict(st,**kw),300,self.samples,{})[0]
+        self.assertEqual(run()['metrics']['cpc'],11.43)
+        for arg in [dict(total_drr=8),dict(orders_today=11),dict(cover=3),dict(recent=['recommendations']),dict(aligned=False)]:
+            self.assertIsNone(run(**arg))
+        for row in self.rows:
+            row['clicks']=0
+        self.assertIsNone(run())
+
+    def test_observe(self):
+        h=a.quality.observe_bids({},[self.ad],100)
+        self.assertIsNone(h['133:5:recommendations']['changed'])
+        self.ad['nm_settings'][0]['bids_kopecks']['recommendations']=23000
+        a.quality.observe_bids(h,[self.ad],200)
+        self.assertEqual(h['133:5:recommendations']['changed'],200)

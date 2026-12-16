@@ -9,6 +9,9 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import ad_zones
+import ad_quality as quality
+FUNNEL_CACHE={}
+APPROVABLE={}
 import night_bids
 import telegram_bot as tg
 from ads_monitor import notification_owner
@@ -64,7 +67,7 @@ def totals(rows):
     return [sum(r.get(k) or 0 for r in rows) for k in ('sum','sumPrice','orders','views')]
 
 
-def candidate(ad,rows,stock,bal,samples):
+def candidate(ad,rows,stock,bal,samples,checks=None):
     """Use placement data for manual bids, combined economics for unified campaigns."""
     cid=ad['id']
     cfg=ad['settings']
@@ -88,6 +91,10 @@ def candidate(ad,rows,stock,bal,samples):
             continue
         part=rows if not manual else [r for r in rows if r['placement'].rstrip('s')==z.rstrip('s')]
         cost,sales,count,shows=totals(part)
+        if checks is not None:
+            checks[z]=quality.assess(rows,z,stock,cid,nm)
+            if checks[z]['blocked']:
+                continue
         old=(ns[0].get('bids_kopecks') or {}).get(z,0)
         if not old or cost<1500 or shows<1500 or sales and cost/sales<0.15:
             continue
@@ -102,7 +109,10 @@ def candidate(ad,rows,stock,bal,samples):
         options.append(dict(base,kind='bid',zone=z,old=old,cost=cost,orders=count,
                             drr=round(cost*100/sales,1) if sales else None))
     if options:
-        return max(options,key=lambda o:o['cost']),'Высокий ДРР или нет заказов'
+        best=max(options,key=lambda o:o['cost'])
+        if checks is not None:
+            best['metrics']=checks[best['zone']]
+        return best,'Высокий ДРР или нет заказов'
     speed=rate(samples)
     if (rev and spend/rev<=0.10 and orders>=5 and bal is not None and bal>0
             and speed>=100 and bal/speed<2 and (base['days'] or 0)>=7
@@ -134,6 +144,11 @@ def message(p):
                 f"Разово пополнить кампанию WB на {p['amount']} ₽ с баланса WB. "
                 "Без изменения автопополнения. Подтверди только в пределах суммы ежедневного пополнения.")
         accept=f"Пополнить {p['amount']}"
+    if p.get('metrics'):
+        m=p['metrics']
+        action+=(f"\nФакт CPC {m['cpc']} ₽ · {m['clicks']} кликов · минимум WB {p['floor']/100:g} ₽"
+                 f"\nПоказы за 3 дня {' → '.join(map(str,m['views']))}"
+                 f"\nДРР от всех заказов {m['product_drr']}% · запас {m['cover']} дн.")
     instruction=(f"До {p['until']} МСК · без подтверждения ничего не изменится."
         if p.get('button_id') else f"До {p['until']} МСК ответь на это сообщение «{accept}» или «Нет». Без ответа ничего не изменится.")
     return (f"{TAG}{p['cid']} · {p['sku']}\n{action}\n"
@@ -170,6 +185,9 @@ def maintain():
         dirty=False
         uid=None
         for p in s.values():
+            if p['status']=='Ожидает ответа' and p['kind']=='bid' and quality.held(p['cid'],p['nm']):
+                p['status']='Отозвано. Ставку оставляем без изменений.'
+                dirty=True
             if p['status']=='Ожидает ответа' and p['expires']<=time.time():
                 p['status']='Срок истёк. Без изменений.'
                 dirty=True
@@ -245,7 +263,8 @@ def process(e,stamp,ads):
         HEALTH.update(state='Ожидаем отчёт WB по зонам')
         return
     group={}
-    for row in ad_zones.decode(raw)['rows']:
+    report=ad_zones.decode(raw)
+    for row in report['rows']:
         group.setdefault(row['advertId'],[]).append(row)
     stock={x['nm_id']:x for x in pace['articles']}
     if not tg.bot_status()['polling']:
@@ -253,23 +272,53 @@ def process(e,stamp,ads):
         return
     uid=owner(e)
     ignored=e['get_setting_json']('ads_monitor_config',{}).get('ignored_ids',[])
+    history=e['get_setting_json']('ad_bid_observed_v1',{})
+    original=dict(history)
+    quality.observe_bids(history,[ad for ad,_,_ in ads],stamp)
+    if original!=history and not e['save_setting_value']('ad_bid_observed_v1',history):
+        raise RuntimeError('Не записана история ставок')
+    if FUNNEL_CACHE.get('end')!=b or time.time()-FUNNEL_CACHE.get('at',0)>3600:
+        f=e['_funnel_products_range'](str(a),str(b))
+        if not f:
+            raise RuntimeError('Нет данных воронки за шесть дней')
+        FUNNEL_CACHE.update(end=b,at=time.time(),rows=f)
+    items=quality.enrich(stock,report,FUNNEL_CACHE['rows'],b,pace,history,ads,stamp)
     offers=[]
+    metrics={}
+    APPROVABLE.clear()
     results=[]
     for ad,bal,samples in ads:
         cid=ad['id']
         nm=(ad.get('nm_settings') or [{}])[0].get('nm_id')
-        item=stock.get(nm,{})
-        p,reason=candidate(ad,group.get(cid,[]),item,bal,samples)
+        item=items.get(cid,{})
+        checks={}
+        p,reason=candidate(ad,group.get(cid,[]),item,bal,samples,checks)
+        metrics[str(cid)]=checks
+        if not p and checks:
+            reason=' · '.join(dict.fromkeys(x for c in checks.values() for x in c['blocked'])) or reason
+        if p and p['kind']=='bid':
+            try:
+                floor=minimum(e,p)
+                p['floor']=floor
+                p['new']=max(floor,math.ceil(p['old']*.90))
+                if floor<=0 or p['old']<=floor*1.2:
+                    p,reason=None,'Ставка близка к минимуму WB'
+            except Exception:
+                p,reason=None,'Нет актуального минимума WB'
         if cid in ignored or not item or item.get('stock') is None or not item.get('stock'):
             p,reason=None,'Исключена или нет доступного остатка'
         if cid==night_bids.AD and now.hour<7:
             p,reason=None,'Ночное правило'
+        if p and p['kind']=='bid' and cid in {42553099,42553122,42602721,40691343,40035481} and str(day)<'2026-12-18':
+            p,reason=None,'Ждём результата снижения 16 декабря'
+        if p and p['kind']=='bid':
+            APPROVABLE[(cid,nm,p['zone'],p['old'])]=time.time()
         results.append([item.get('vendor_code') or ad['settings']['name'],cid,reason])
         if p:
             offers.append(p)
     HEALTH.clear()
     HEALTH.update(state='Контроль включён',checked=now.strftime('%d.%m %H:%M'),
-                  active=len(ads),results=results,eligible=len(offers))
+                  active=len(ads),results=results,eligible=len(offers),metrics=metrics)
     if not 8<=now.hour<22 or not LOCK.acquire(False):
         return
     try:
@@ -283,16 +332,6 @@ def process(e,stamp,ads):
             cid=p["cid"]
             if any(x['cid']==cid and time.time()-x['at']<86400 for x in s.values()):
                 continue
-            if p['kind']=='bid':
-                if cid in {42553099,42553122,42602721,40691343,40035481} and str(day)<"2026-12-18":
-                    continue
-                try:
-                    p['new']=max(minimum(e,p),math.ceil(p['old']*.9))
-                except Exception:
-                    HEALTH['min_unavailable']=HEALTH.get('min_unavailable',0)+1
-                    continue
-                if p['new']>=p['old']:
-                    continue
             t=datetime.now(MSK)
             deadline=min(t+timedelta(minutes=30 if p['kind']=='budget' else 120),
                          t.replace(hour=23,minute=59,second=0))
@@ -315,6 +354,9 @@ def process(e,stamp,ads):
 
 def execute(e,p):
     cid=p['cid']
+    if p['kind']=='bid' and (quality.held(cid,p['nm']) or
+        time.time()-APPROVABLE.get((cid,p['nm'],p['zone'],p['old']),0)>600):
+        return 'Отмена. Снижение не подтверждено актуальной проверкой.'
     r=night_bids.call(e,'GET','/api/advert/v2/adverts',params={'ids':cid})
     ad=next(a for a in r['adverts'] if a['id']==cid)
     if (ad['status']!=9 or ad['settings']['payment_type']!=p['pay']
@@ -426,6 +468,8 @@ def handle(msg,button=None):
 def register(app,e):
     global ENV
     ENV=e
+    e['scheduler'].add_job(lambda:e['get_sales_pace'](period='day'),'date',
+        run_date=datetime.now(MSK)+timedelta(seconds=7),id='warm_advisor_pace')
     e['scheduler'].add_job(maintain,'interval',minutes=1,id='ad_buttons',max_instances=1,
         next_run_time=datetime.now(MSK)+timedelta(seconds=10))
     e['scheduler'].add_job(cycle,'interval',minutes=5,id='ad_advisor',max_instances=1,

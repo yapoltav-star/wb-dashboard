@@ -24,7 +24,12 @@ const r=await fetch('/api/ad-advisor',{cache:'no-store'});if(!r.ok)throw Error()
 const h=await r.json();el('summary').textContent=[h.state,h.checked && h.checked+' МСК',h.active!=null?'Активных '+h.active:'',h.eligible!=null?'Кандидатов '+h.eligible:''].filter(Boolean).join(' · ');
 el('sent').replaceChildren();el('review').replaceChildren();
 for(const [sku,id,status,until] of h.messages||[]){const p=document.createElement('p');p.textContent=sku+' · '+status+' · срок '+until;el('sent').append(p)}
-for(const item of h.results||[]){const tr=el('review').insertRow();for(const x of item)tr.insertCell().textContent=x}
+for(const item of h.results||[]){const tr=el('review').insertRow();for(const x of item)tr.insertCell().textContent=x;
+for(const [zone,m] of Object.entries(h.metrics?.[item[1]]||{})){
+const note=document.createElement('p');
+note.textContent=({recommendations:'Полки',search:'Поиск',combined:'Все зоны'}[zone]||zone)+' · CPC '+(m.cpc==null?'—':m.cpc+' ₽')+' · показы '+m.views.join(' → ')+' · общий ДРР '+(m.product_drr==null?'—':m.product_drr+'%')+' · запас '+(m.cover==null?'—':m.cover+' дн.')+(m.blocked.length?' · '+m.blocked.join(', '):'');
+tr.lastElementChild.append(note)
+}}
 }catch{el('summary').textContent='Не удалось получить состояние советника'}
 }
 async function load(){
