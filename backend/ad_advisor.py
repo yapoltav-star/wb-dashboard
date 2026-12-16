@@ -1,6 +1,7 @@
 """Owner-only, reply-bound WB recommendations. No HTTP mutation surface."""
 import json
 import math
+import secrets
 import re
 import threading
 import time
@@ -133,17 +134,85 @@ def message(p):
                 f"Разово пополнить кампанию WB на {p['amount']} ₽ с баланса WB. "
                 "Без изменения автопополнения. Подтверди только в пределах суммы ежедневного пополнения.")
         accept=f"Пополнить {p['amount']}"
+    instruction=(f"До {p['until']} МСК · без подтверждения ничего не изменится."
+        if p.get('button_id') else f"До {p['until']} МСК ответь на это сообщение «{accept}» или «Нет». Без ответа ничего не изменится.")
     return (f"{TAG}{p['cid']} · {p['sku']}\n{action}\n"
             f"{p['period']} · расход {cost:.0f} ₽ · рекламных заказов {p['orders']} · "
             f"заказ {cpo} · ДРР {drr}\n"
             f"Все заказы сегодня / вчера к {p['cut']}: {p['today']} / {p['yesterday']}. "
             f"Остаток WB {p['stock']} шт.\n"
-            f"До {p['until']} МСК ответь на это сообщение «{accept}» или «Нет». "
-            "Без ответа ничего не изменится.")
+            f"{instruction}")
 
 
 def send(uid,text):
     return tg._tg('sendMessage',{'chat_id':uid,'text':text,'disable_web_page_preview':True})['result']['message_id']
+
+
+def keyboard(p):
+    return {'inline_keyboard':[[{'text':label,'callback_data':f"adv:{p['button_id']}:{value}"}
+                                 for label,value in [('Да','yes'),('Нет','no')]]]}
+
+
+def edit(p, pending):
+    text=message(p)
+    if not pending:
+        text=text.rsplit(chr(10),1)[0]+chr(10)+chr(10)+p['status']
+    res=tg._tg('editMessageText',dict(chat_id=p['uid'],message_id=p['mid'],text=text,
+        reply_markup=keyboard(p) if pending else {'inline_keyboard':[]}))
+    return bool(res.get('ok'))
+
+
+def maintain():
+    if not LOCK.acquire(False):
+        return
+    try:
+        s=load(ENV)
+        dirty=False
+        uid=None
+        for p in s.values():
+            if p['status']=='Ожидает ответа' and p['expires']<=time.time():
+                p['status']='Срок истёк. Без изменений.'
+                dirty=True
+            pending=p['status']=='Ожидает ответа'
+            if not pending and not p.get('button_id'):
+                continue
+            if (pending and p.get('buttons_live')) or (not pending and p.get('closed')):
+                continue
+            if uid is None:
+                uid=owner(ENV)
+            if uid!=p['uid']:
+                continue
+            if pending:
+                p['button_id']=secrets.token_hex(10)
+                save(ENV,s)
+            try:
+                if edit(p,pending):
+                    p['buttons_live' if pending else 'closed']=True
+                    dirty=True
+            except Exception:
+                ENV['logger'].warning('Advisor: Telegram edit failed for %s',p['cid'])
+        if dirty:
+            save(ENV,s)
+        HEALTH['buttons_live']=sum(bool(p.get('buttons_live')) and p['status']=='Ожидает ответа' for p in s.values())
+        HEALTH['messages']=[[p['sku'],p['cid'],p['status'],p['until']] for p in s.values()
+                            if p['day']==str(datetime.now(MSK).date())]
+    finally:
+        LOCK.release()
+
+
+def callback(query, allowed):
+    ref=query.get('message') or {}
+    chat=ref.get('chat') or {}
+    uid=query.get('from',{}).get('id')
+    match=re.fullmatch(r'adv:([a-f0-9]{20}):(yes|no)',query.get('data') or '')
+    valid=match and uid in allowed and chat.get('id')==uid and chat.get('type')=='private'
+    try:
+        tg._tg('answerCallbackQuery',dict(callback_query_id=query['id'],
+               text='Проверяю решение…' if valid else 'Недоступно'),timeout=4)
+    except Exception:
+        pass
+    if valid:
+        handle({'chat':chat,'from':query['from'],'reply_to_message':ref},match.groups())
 
 
 def observe(e,ads,campaigns,state):
@@ -229,7 +298,10 @@ def process(e,stamp,ads):
                          t.replace(hour=23,minute=59,second=0))
             p.update(at=t.timestamp(),day=str(day),expires=deadline.timestamp(),until=deadline.strftime('%H:%M'),
                      period=f"{a:%d.%m}–{b:%d.%m}",cut=pace['time_cutoff'],status='Ожидает ответа')
-            mid=send(uid,message(p))
+            p['button_id']=secrets.token_hex(10)
+            reply=tg._tg('sendMessage',dict(chat_id=uid,text=message(p),reply_markup=keyboard(p)))
+            mid=reply['result']['message_id']
+            p['buttons_live']=True
             p.update(mid=mid,uid=uid)
             s[str(mid)]=p
             save(e,s)
@@ -298,7 +370,7 @@ def decision(p,text):
     return 'apply' if text in ('да','да, делай вот так','да делай вот так','применить') else None
 
 
-def handle(msg):
+def handle(msg,button=None):
     ref=msg.get('reply_to_message') or {}
     if not str(ref.get('text','')).startswith(TAG):
         return False
@@ -314,10 +386,14 @@ def handle(msg):
             p=s.get(str(ref.get('message_id')))
             if not p or p['uid']!=uid or owner(e)!=uid or message(p)!=ref['text']:
                 result='Предложение не найдено или устарело.'
+            elif button and (not p.get('button_id') or button[0]!=p['button_id']):
+                result='Кнопка устарела.'
             elif p['status']!='Ожидает ответа' or p['expires']<=time.time():
                 result='Предложение уже обработано или истекло.'
             else:
                 cmd=decision(p,msg.get('text','').strip().casefold().rstrip('.!'))
+                if button:
+                    cmd='apply' if button[1]=='yes' else 'skip'
                 if not cmd:
                     result='Нужен точный ответ из сообщения. Ничего не изменено.'
                 else:
@@ -325,9 +401,20 @@ def handle(msg):
                     if cmd=='apply':
                         p['status']='На проверке'
                         save(e,s)
-                        result=execute(e,p)
+                        try:
+                            result=execute(e,p)
+                        except Exception:
+                            result='Не удалось подтвердить результат. Проверь WB. Повтора не будет.'
                     p['status']=result
                     save(e,s)
+                    if p.get('button_id'):
+                        try:
+                            if edit(p,False):
+                                p['closed']=True
+                                save(e,s)
+                                return True
+                        except Exception:
+                            pass
                     result=f"{p['sku']} · №{p['cid']}\n{result}"
     except Exception as ex:
         ENV['logger'].warning('Approval error %s',type(ex).__name__)
@@ -339,6 +426,8 @@ def handle(msg):
 def register(app,e):
     global ENV
     ENV=e
+    e['scheduler'].add_job(maintain,'interval',minutes=1,id='ad_buttons',max_instances=1,
+        next_run_time=datetime.now(MSK)+timedelta(seconds=10))
     e['scheduler'].add_job(cycle,'interval',minutes=5,id='ad_advisor',max_instances=1,
         next_run_time=datetime.now(MSK)+timedelta(seconds=150))
 

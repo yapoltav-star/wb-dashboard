@@ -51,3 +51,21 @@ class Advisor(unittest.TestCase):
         with patch.object(a.night_bids,'call',return_value={'adverts':[self.ad]}),patch.object(a,'reserve') as reserve:
             self.assertIn('Отмена',a.execute({},p))
             reserve.assert_not_called()
+
+    def test_existing_buttons(self):
+        for kind,answer in [('bid','yes'),('budget','no'),('budget','yes')]:
+            p=dict(self.suggest(),new=22500,period='1',cut='12',until='13',uid=45,mid=12,
+                   kind=kind,balance=90,speed=110,amount=1000,day=str(a.datetime.now(a.MSK).date()),
+                   status='Ожидает ответа',expires=time.time()+300)
+            with patch.object(a,'load',return_value={'12':p}),patch.object(a,'save'),patch.object(a,'owner',return_value=45),patch.object(a,'send'),patch.object(a.tg,'_token',return_value='987:test'),patch.object(a,'execute',return_value='ok') as execute,patch.object(a.tg,'_tg',return_value={'ok':True}) as tg:
+                a.maintain()
+                keys=tg.call_args.args[1]['reply_markup']['inline_keyboard'][0]
+                self.assertEqual([x['text'] for x in keys],['Да','Нет'])
+                q={'id':'1','from':{'id':45},'message':{'chat':dict(id=45,type='private'),'message_id':12,'text':a.message(p),'from':dict(is_bot=True,id=987)},'data':keys[answer=='no']['callback_data']}
+                a.callback(q,set())
+                a.callback(dict(q,data='adv:'+'a'*20+':yes'),{45})
+                execute.assert_not_called()
+                a.callback(q,{45})
+                self.assertEqual(tg.call_args.args[1]['reply_markup']['inline_keyboard'],[])
+                a.callback(q,{45})
+                self.assertEqual(execute.call_count,int(answer=='yes'))

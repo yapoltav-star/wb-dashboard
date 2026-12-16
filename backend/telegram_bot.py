@@ -986,6 +986,10 @@ def handle_message(chat_id: int, text: str):
 
 
 def _process_update(upd: dict, allowed: set):
+    if "callback_query" in upd:
+        import ad_advisor
+        ad_advisor.callback(upd["callback_query"], allowed)
+        return
     msg = upd.get("message") or upd.get("edited_message") or {}
     chat = msg.get("chat") or {}
     chat_id = chat.get("id")
@@ -1045,7 +1049,7 @@ def _poll_loop():
 
     while True:
         try:
-            payload = {"timeout": 25, "allowed_updates": ["message"]}
+            payload = {"timeout": 25, "allowed_updates": ["message", "callback_query"]}
             if offset is not None:
                 payload["offset"] = offset
             res = _tg("getUpdates", payload, timeout=40)

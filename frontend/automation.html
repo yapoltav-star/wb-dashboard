@@ -14,7 +14,7 @@
 <details><summary id="count">Поисковые кластеры</summary><table><thead><tr><th>Ключ</th><th>День</th><th>Ночь</th><th>Сейчас</th></tr></thead><tbody id="queries"></tbody></table></details></section>
 <section><h2>Журнал правила</h2><div id="events"></div></section><section><h2>Советник по активным кампаниям</h2>
 <p id="summary" role="status">Получаю данные…</p>
-<p>Изменения только после твоего ответа в Telegram. Для ставки ответь «Да» на предложение, для разового пополнения напиши «Пополнить» и точную сумму из сообщения.</p>
+<p>Изменения только после твоего ответа в Telegram. Нажми «Да», чтобы применить указанную ставку или разово пополнить бюджет на указанную сумму. «Нет» отклоняет предложение.</p>
 <div id="sent"></div><details><summary>Проверенные кампании</summary><table><thead><tr><th>Артикул</th><th>Кампания</th><th>Результат</th></tr></thead><tbody id="review"></tbody></table></details></section></main>
 <script>
 const el=id=>document.getElementById(id), money=x=>x==null?'—':(x/100).toLocaleString('ru-RU');
