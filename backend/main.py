@@ -8242,7 +8242,7 @@ def sync_sales_pace(period: str = "day", date_cur: str = None, date_prev: str = 
             }
             snaps = [s for s in snaps if s.get("hour_key") != hour_key]
             snaps.append(snap_payload)
-            cutoff_day = (cur_start - timedelta(days=3)).strftime("%Y-%m-%d")
+            cutoff_day = (cur_start - timedelta(days=7)).strftime("%Y-%m-%d")
             snaps = [s for s in snaps if (s.get("day") or "") >= cutoff_day]
             snaps.sort(key=lambda s: s.get("hour_key") or "")
             save_setting_value(SALES_PACE_SNAPS_KEY, snaps)
