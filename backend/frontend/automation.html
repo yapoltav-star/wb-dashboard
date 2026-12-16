@@ -12,15 +12,28 @@
 <div id="err" role="alert"></div>
 <table><thead><tr><th>Ставки, ₽ CPM</th><th>День</th><th>Ночь</th><th>Сейчас</th></tr></thead><tbody id="zones"></tbody></table>
 <details><summary id="count">Поисковые кластеры</summary><table><thead><tr><th>Ключ</th><th>День</th><th>Ночь</th><th>Сейчас</th></tr></thead><tbody id="queries"></tbody></table></details></section>
-<section><h2>Журнал правила</h2><div id="events"></div></section></main>
+<section><h2>Журнал правила</h2><div id="events"></div></section><section><h2>Советник по активным кампаниям</h2>
+<p id="summary" role="status">Получаю данные…</p>
+<p>Изменения только после твоего ответа в Telegram. Для ставки ответь «Да» на предложение, для разового пополнения напиши «Пополнить» и точную сумму из сообщения.</p>
+<div id="sent"></div><details><summary>Проверенные кампании</summary><table><thead><tr><th>Артикул</th><th>Кампания</th><th>Результат</th></tr></thead><tbody id="review"></tbody></table></details></section></main>
 <script>
 const el=id=>document.getElementById(id), money=x=>x==null?'—':(x/100).toLocaleString('ru-RU');
+async function advisor(){
+try{
+const r=await fetch('/api/ad-advisor',{cache:'no-store'});if(!r.ok)throw Error();
+const h=await r.json();el('summary').textContent=[h.state,h.checked && h.checked+' МСК',h.active!=null?'Активных '+h.active:'',h.eligible!=null?'Кандидатов '+h.eligible:''].filter(Boolean).join(' · ');
+el('sent').replaceChildren();el('review').replaceChildren();
+for(const [sku,id,status,until] of h.messages||[]){const p=document.createElement('p');p.textContent=sku+' · '+status+' · срок '+until;el('sent').append(p)}
+for(const item of h.results||[]){const tr=el('review').insertRow();for(const x of item)tr.insertCell().textContent=x}
+}catch{el('summary').textContent='Не удалось получить состояние советника'}
+}
 async function load(){
+advisor();
 el('refresh').disabled=true;
 try{
 const r=await fetch('/api/ad-automation',{cache:'no-store'});if(!r.ok)throw Error();
 const d=await r.json(),s=d.state,l=d.live||{},base=s.active?s.base:l,night=d.preview||{};
-el('stamp').textContent='Обновлено '+d.at+' МСК · 1 правило';
+el('stamp').textContent='Обновлено '+d.at+' МСК · Ночные ставки';
 el('status').textContent=s.error||d.warning?'Нужна проверка':s.active?s.phase:'По расписанию';
 el('err').textContent=[s.error,d.warning,s.active&&s.manual?.length?'Пропущены ручные изменения · '+s.manual.length:''].filter(Boolean).join(' · ');
 for(const id of ['events','queries','zones'])el(id).replaceChildren();

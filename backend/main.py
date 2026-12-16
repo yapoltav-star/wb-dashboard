@@ -9918,6 +9918,8 @@ if __name__ != "__main__":
     register_keywords(app, globals())
     from night_bids import register as register_night_bids
     register_night_bids(app, globals())
+    from ad_advisor import register as register_advisor
+    register_advisor(app, globals())
 scheduler.start()
 # Разово чистим ошибочные api-рейтинги после деплоя (item-rating ломал склейки).
 threading.Thread(target=sync_ratings_official, daemon=True).start()

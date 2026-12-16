@@ -117,7 +117,8 @@ class Monitor:
         r = e['httpx'].get(f"{e['WB_PROMOTION_URL']}/api/advert/v2/adverts", params={'statuses': '7,9,11'}, headers=e['wb_headers'](), timeout=30)
         r.raise_for_status()
         campaigns = {}
-        for c in e['_parse_advert_v2_items'](r.json()):
+        self.ads = list(e['_parse_advert_v2_items'](r.json()))
+        for c in self.ads:
             cid = int(e['_advert_id_from_item'](c))
             campaigns[cid] = {'name': e['_advert_name_from_item'](c) or f'Кампания #{cid}', 'status': int(c['status'])}
         candidates = [cid for cid,c in campaigns.items() if c['status'] == 9 or (c['status'] == 11 and state.get('campaigns', {}).get(str(cid), {}).get('status') == 9)]
@@ -193,6 +194,8 @@ class Monitor:
             state = evaluate(state, campaigns, stats, time.time(), config)
             self.save(state)  # Persist incident identity before any external side effect.
             self.deliver(state)
+            import ad_advisor
+            ad_advisor.observe(e, self.ads, campaigns, state)
             self.health = {'ok': True, 'checked_at': state['checked_at'], 'campaigns': len(campaigns), 'budgets_checked': sum('budget' in c for c in campaigns.values()),
                            'stats_checked': len(stats), 'warnings': warnings,
                            'tasks': [i for r in state['campaigns'].values() for i in r['incidents'].values() if i.get('task_id')]}

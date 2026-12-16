@@ -44,3 +44,5 @@ ad_keywords.py — ежедневные кластеры WB, Supabase settings a
 
 «Рост продаж» хранит в settings.sales_pace_funnel_snaps почасовые срезы за 7 завершённых дней и текущий день по Москве.
 night_bids.py — ночные ставки 055 Brown, сохранение базы в settings и контроль восстановления каждую минуту. Страница /ad-automation.
+
+ad_advisor.py — рекомендации по активным кампаниям. Личные ответы владельца CRM в боте Dashboard, журнал settings.ads_advisor_v1 и защита от повторов ad_once. Проверки в test_ad_advisor.py.

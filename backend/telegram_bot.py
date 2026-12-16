@@ -1,7 +1,7 @@
 """
-Телеграм-бот к дашборду. Только чтение.
+Телеграм-бот к дашборду. Исключение из режима чтения — подтверждения ad_advisor.
 
-Бот не меняет ничего в WB, Ozon и Supabase — он ходит в те же функции, что и
+В обычном чате бот не меняет ничего в WB, Ozon и Supabase — он ходит в те же функции, что и
 сайт, и отдаёт результат текстом. Живёт в том же процессе, что и FastAPI,
 на том же сервере Railway. Отдельный VPS для него не нужен.
 
@@ -1005,6 +1005,10 @@ def _process_update(upd: dict, allowed: set):
         logger.warning(f"telegram: отклонён chat_id {chat_id}")
         return
 
+    if msg.get("reply_to_message") and "message" in upd:
+        import ad_advisor
+        if ad_advisor.handle(msg):
+            return
     if media and not text:
         if not _openai_key():
             _send(chat_id, "Голосовые пока не разбираю: нужен OPENAI_API_KEY (Whisper). "

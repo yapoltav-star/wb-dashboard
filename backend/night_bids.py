@@ -17,7 +17,7 @@ def call(e, method, path, **kwargs):
                       headers=e["wb_headers"](), timeout=12, **kwargs)
     if not r.is_success:
         raise ValueError(f"WB {path} · HTTP {r.status_code}")
-    return r.json() if method == "GET" or path.endswith(("/min","get-bids")) else {}
+    return r.json() if method == "GET" or path.endswith(("/min","get-bids","/budget")) else {}
 
 
 def read(e):
