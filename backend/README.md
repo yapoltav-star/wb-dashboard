@@ -43,3 +43,4 @@ ad_zones.py — WB v4 по зонам, снимки settings ad_zones_v1:нач�
 ad_keywords.py — ежедневные кластеры WB, Supabase settings ad_keywords_v1:дата. Перезагрузка шести полных дней в 07:05 МСК, проверка пропуска в 08:05.
 
 «Рост продаж» хранит в settings.sales_pace_funnel_snaps почасовые срезы за 7 завершённых дней и текущий день по Москве.
+night_bids.py — ночные ставки 055 Brown, сохранение базы в settings и контроль восстановления каждую минуту. Страница /ad-automation.
