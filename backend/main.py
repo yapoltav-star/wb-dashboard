@@ -16149,8 +16149,36 @@ def _positions_on_client_shelf(nm_id: int, own_map: dict) -> list:
     return shelf.get("own_on_shelf") or []
 
 
+_scan_lock = threading.Lock()
+_shelf_msk = timezone(timedelta(hours=3))
+
+
+def shelf_slot(now):
+    return "shelf_scan_" + now.strftime("%Y-%m-%d_") + f"{now.hour // 4 * 4:02d}"
+
+
+def scheduled_shelves():
+    with _scan_lock:
+        now = datetime.now(_shelf_msk)
+        key = shelf_slot(now)
+        if get_setting_json(key).get("completed_at"):
+            return
+        stored = get_setting_json(SHELF_BOARD_KEY)
+        if "competitors" not in stored:
+            raise RuntimeError("Cannot load saved competitors")
+        result = _scan_shelves(key, stored)
+        if result.get("error"):
+            raise RuntimeError(result["error"])
+
+
 def check_shelf_board() -> dict:
-    board = load_shelf_board()
+    with _scan_lock:
+        return _scan_shelves()
+
+
+def _scan_shelves(key=None, stored=None) -> dict:
+    started = datetime.now(_shelf_msk)
+    board = stored if stored is not None else load_shelf_board()
     own_map = _own_nm_vendor_map()
     view = shelf_board_view(board)
     if not own_map:
@@ -16166,26 +16194,42 @@ def check_shelf_board() -> dict:
         try:
             return nm, _positions_on_client_shelf(nm, own_map), None
         except Exception as exc:
-            return nm, [], str(exc)[:160]
+            return nm, [], str(exc)[:160] or type(exc).__name__
 
     competitors = board.get("competitors") or []
-    with ThreadPoolExecutor(max_workers=6) as pool:
-        futures = [pool.submit(one, comp) for comp in competitors]
-        for fut in as_completed(futures):
-            nm, rows, err = fut.result()
-            if err:
-                errors.append({"nm": str(nm), "error": err})
-                continue
-            ok_nms.add(str(nm))
-            for row in rows:
-                article = str(row.get("vendor_code") or "").strip()
-                if not article:
+    pending = competitors
+    failed_first = []
+    for attempt in range(2):
+        if not pending:
+            break
+        if attempt:
+            time.sleep(5)
+        errors = []
+        with ThreadPoolExecutor(max_workers=2 if attempt else 6) as pool:
+            for nm, rows, err in pool.map(one, pending):
+                if err:
+                    errors.append({"nm": str(nm), "error": err})
                     continue
-                found.append({
-                    "nm": str(nm),
-                    "article": article,
-                    "place": str(row.get("position") or ""),
-                })
+                ok_nms.add(str(nm))
+                for row in rows:
+                    article = str(row.get("vendor_code") or "").strip()
+                    if article and row.get("position"):
+                        found.append({"nm": str(nm), "article": article,
+                                      "place": str(row["position"])})
+        pending = errors
+        if not attempt:
+            failed_first = errors
+    if key:
+        snapshot = dict(started_at=started.isoformat(),
+                        completed_at=datetime.now(_shelf_msk).isoformat(),
+                        competitors=[str(c["nm"]) for c in competitors],
+                        checked=sorted(ok_nms), retried=failed_first,
+                        errors=errors, places=found)
+        if not save_setting_value(key, snapshot):
+            raise RuntimeError("Supabase shelf snapshot write failed")
+    board = load_shelf_board()
+    active = {str(c["nm"]) for c in board["competitors"]}
+    found = [r for r in found if r["nm"] in active]
     checks = dict(board.get("checks") or {})
     prev = [row for row in (checks.get(date) or []) if str(row.get("nm")) not in ok_nms]
     checks[date] = prev + [row for row in found if row.get("place")]
@@ -16249,6 +16293,27 @@ def remove_shelf_competitor(nm_id: int) -> dict:
         "checks": checks,
     })
     return shelf_board_view(board)
+
+
+@app.get("/api/shelves-board/history")
+def shelves_history(day: date | None = None, summary: bool = False):
+    day = day or datetime.now(_shelf_msk).date()
+    results = []
+    for hour in range(0, 24, 4):
+        key = shelf_slot(datetime(day.year, day.month, day.day, hour))
+        scan = get_setting_json(key)
+        if scan:
+            if summary:
+                scan["places"] = len(scan["places"])
+            results.append(scan)
+    return {"day": day.isoformat(), "scans": results}
+
+
+scheduler.add_job(scheduled_shelves, "cron", hour="*/4", minute=0,
+                  timezone="Europe/Moscow", id="shelf_scan", max_instances=1,
+                  coalesce=True, misfire_grace_time=900)
+scheduler.add_job(scheduled_shelves, "date", id="shelf_startup",
+                  run_date=datetime.now(timezone.utc) + timedelta(seconds=20))
 
 
 @app.get("/api/shelves-board")

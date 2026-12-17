@@ -47,3 +47,5 @@ night_bids.py — ночные ставки 055 Brown, сохранение ба
 
 ad_advisor.py — рекомендации по активным кампаниям. Личные ответы владельца CRM в боте Dashboard, журнал settings.ads_advisor_v1 и защита от повторов ad_once. Проверки в test_ad_advisor.py.
 ad_quality.py — проверка CPC полок, ДРР по всем заказам за шесть дней, остатков, динамики и истории ставок ad_bid_observed_v1. Для 046 black снижение запрещено.
+
+Полки конкурентов — каждые 4 часа с 00:00 МСК, при запуске проверяется текущий интервал. История в Supabase settings, shelf_scan_YYYY-MM-DD_HH. GET /api/shelves-board/history?day=YYYY-MM-DD, summary=true для краткого ответа.
