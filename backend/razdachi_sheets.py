@@ -110,7 +110,10 @@ def desired_rows(task: dict, columns: dict, options: dict) -> dict:
             raise SheetSyncError("missing_person_identity")
         # Identity uses the participant, not her display name (two Mashas differ).
         person_id = hashlib.sha256(str(mark["chat_id"]).encode()).hexdigest()[:24]
-        people[person_id] = str(mark.get("name") or "")
+        # Keep the existing per-person key for unit one so retries reuse legacy rows.
+        for unit in range(1, int(mark["qty"]) + 1):
+            key = person_id if unit == 1 else f"{person_id}/{unit}"
+            people[key] = str(mark.get("name") or "")
     if not people:
         people["unmarked"] = ""
     identity = task_identity(task)

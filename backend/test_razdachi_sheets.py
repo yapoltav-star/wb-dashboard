@@ -20,7 +20,7 @@ def task(**changes):
     result = {"title":"052_S12_middle_gold", "closed_at":"2026-12-09T01:00:00+03:00","id": "t1", "created_at": "2026-12-09T12:00:00+03:00", "status": "closed",
               "planned_date": "2026-12-08", "nm": "941630654", "channel": "competitor",
               "query": "1810372670", "keyword": "смарт часы женские",
-              "marks": [{"chat_id": 2, "name": "Маша", "qty": 3, "username": "not_a_name"}]}
+              "marks": [{"chat_id": 2, "name": "Маша", "qty": 1, "username": "not_a_name"}]}
     result.update(changes)
     return result
 
@@ -158,20 +158,37 @@ class SheetWriterTest(unittest.TestCase):
         self.writer.sync([task(status="open")])
         self.assertEqual(self.google.writes(), [])
 
-    def test_people_names_not_usernames_one_row_per_person_not_per_unit(self):
+    def test_people_names_not_usernames_one_row_per_unit(self):
         t = task(marks=[{"chat_id": 2, "name": "Маша", "username": "login", "qty": 3},
                         {"chat_id": 3, "name": "Ольга", "qty": 2},
                         {"chat_id": 4, "name": "Нулевая", "qty": 0}])
         before = copy.deepcopy(t)
         self.writer.sync([t])
         rows = self.google.exported()
-        self.assertEqual(len(rows), 2)
-        self.assertEqual({row[7] for row in rows}, {"Маша", "Ольга"})
+        self.assertCountEqual([row[7] for row in rows], ["Маша"] * 3 + ["Ольга"] * 2)
         for row in rows:
             self.assertEqual(row[:7], ["ВБ ПВС","товар",46364, "052_S12_middle_gold", "РП", "1810372670", "смарт часы женские"])
             self.assertEqual(row[8:], [])
         self.assertEqual(t, before)
         self.assertEqual(self.google.rows[1][7], 900)
+
+    def test_repeat_resize_and_reopen_units(self):
+        t = task()
+        self.writer.sync([t])
+        original = copy.deepcopy(self.google.metadata[0])
+        t["marks"][0]["qty"] = 2
+        t["marks"].append({"chat_id": 3, "name": "Ольга", "qty": 1})
+        self.writer.sync([t])
+        self.writer.sync([t])
+        self.assertIn(original, self.google.metadata)
+        self.assertCountEqual([r[7] for r in self.google.exported()], ["Маша", "Маша", "Ольга"])
+        t["marks"][0]["qty"] = 1
+        self.writer.sync([t])
+        self.assertIn(original, self.google.metadata)
+        self.assertEqual(len(self.google.metadata), 2)
+        t["status"] = "open"
+        self.writer.sync([t])
+        self.assertFalse(self.google.metadata)
 
     def test_missing_date_uses_closure_and_manager_stays_blank(self):
         self.writer.sync([task(planned_date="", marks=[])])
@@ -191,7 +208,7 @@ class SheetWriterTest(unittest.TestCase):
         self.google.rows[row] += ["оценка", 3000, 1000, 2000, "@buyer", "дата", "вручную"]
         tail = self.google.rows[row][8:]
         changed = task(planned_date="2026-12-09", nm="999999999", channel="keyword", query="=literal",
-                       marks=[{"chat_id": 2, "name": "Мария", "qty": 3}])
+                       marks=[{"chat_id": 2, "name": "Мария", "qty": 1}])
         self.writer.sync([changed])
         self.assertEqual(len(self.google.metadata), 1)
         self.assertEqual(self.google.exported()[0][2:8], [46365, "052_S12_middle_gold", "Поиск", "", "=literal", "Мария"])
@@ -310,7 +327,7 @@ class SheetOutboxTest(TelegramHarness):
         self.store = bot.Store(copy.deepcopy(self.saved), persist=True)
         with patch.object(bot, "_STORE", self.store):
             self.assertTrue(self.cycle())
-            self.assertEqual(len(self.google.exported()), 1)
+            self.assertEqual(len(self.google.exported()), 2)
             self.assertEqual(self.saved["sheet_outbox"], {})
             self.press(1, "Вернуть в работу")
             self.assertEqual(self.saved["sheet_outbox"]["t1"]["status"], "open")
@@ -318,7 +335,7 @@ class SheetOutboxTest(TelegramHarness):
             self.assertEqual(self.google.exported(), [])
             self.press(1, "Закрыть")
             self.assertTrue(self.cycle())
-            self.assertEqual(len(self.google.exported()), 1)
+            self.assertEqual(len(self.google.exported()), 2)
 
     def test_background_disabled_never_constructs_client_or_starts_thread(self):
         self.create(plan="1")
@@ -394,7 +411,7 @@ class SheetOutboxTest(TelegramHarness):
         self.text(1, "2")
         self.assertEqual(self.saved["sheet_outbox"]["t1"]["status"], "closed")
         self.assertTrue(self.cycle())
-        self.assertEqual(len(self.google.exported()), 1)
+        self.assertEqual(len(self.google.exported()), 2)
         self.assertEqual(self.google.exported()[0][7], "Маша")
 
 
