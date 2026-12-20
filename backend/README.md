@@ -51,3 +51,5 @@ ad_quality.py — проверка CPC полок, ДРР по всем зака
 Полки конкурентов — каждые 4 часа с 00:00 МСК, при запуске проверяется текущий интервал. История в Supabase settings, shelf_scan_YYYY-MM-DD_HH. GET /api/shelves-board/history?day=YYYY-MM-DD, summary=true для краткого ответа.
 
 Предстоящие поставки — supply_inbound.py и GET /api/supply-inbound. Полный снимок хранится в settings.supply_inbound_v1, кэш 10 минут. Учитываются план на 7 дней, путь и ворота с вычетом принятых единиц. Партии старше 30 дней проверяются отдельно.
+
+warehouse_api.py — срез WB за 28 завершённых дней и хранение составов warehouse_kits_v1 в settings.

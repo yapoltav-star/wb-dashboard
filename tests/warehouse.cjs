@@ -1,0 +1,10 @@
+const build=require('../frontend/warehouse.js'),assert=require('node:assert/strict');
+const db={dates:['a','b'],days:['a','b'],kits:{},products:{1:{vendor:'048',daily:{a:7},wh:{A:3}},2:{vendor:'058',daily:{b:3},wh:{A:2}}}};
+const meta={root:'048',family_stock:4};
+const own={fresh:true,by_vendor:{'048':meta,'058':meta}}, flow={items:{1:{gate:3},2:{transit:7,planned:2}}};
+const run=()=>build(db,own,flow,2,40,4).models;
+assert.equal(run().length,1);
+const g=run()[0];
+assert.deepEqual([g.orders,g.own,g.wb,g.total,g.rate,g.need,g.buy],[10,4,5,15,7,11,7]);
+own.fresh=false;assert.equal(run()[0].buy,null);
+db.days.pop();assert.equal(run()[0].need,null);
