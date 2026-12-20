@@ -42,3 +42,7 @@ body.group-responsive{min-width:0}
 .group-responsive .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
 .group-responsive .card-v{font-size:19px}
 }
+#rwDetail.rwQuick>:not(.toolbar):not(#rwTable):not(#rwReportInfo),
+.rwQuick #rwEditComposition,.rwQuick #rwDeleteGroup,.rwQuick #rwSaveComposition,
+.rwQuick #rwGroupName,.rwQuick #rwTable tr>:not(:nth-child(2)):not(:nth-child(10)),
+#page-rating-workspace:has(.rwQuick) button[onclick="rwOpen(-1)"]{display:none!important}

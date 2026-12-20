@@ -32,6 +32,19 @@ async function loadRatingWorkspace(force=false) {
     const data=await response.json();
     if(!response.ok) throw new Error(data.detail || 'Ошибка загрузки');
     if(excel !== (document.getElementById('rwSource').value==='excel')) return;
+    if(!excel && !data.products?.length && !RW.products.length){
+      try{
+        const res=await fetch(RAILWAY_URL+'/api/group-sales?days=7');
+        if(res.ok&&!RW.products.length&&document.getElementById('rwSource').value==='api'){
+          const quick=await res.json();
+          data.groups=quick.groups;
+          data.quick=true;
+          data.products=Object.entries(quick.articles).map(([nm_id,article])=>({
+            nm_id,article,stars:{},wb_rating:quick.rows[nm_id]?.rating||null
+          }));
+        }
+      }catch{ /* Continue polling for the full rating report. */ }
+    }
     if(data.products?.length) {
       RW=data;
       const select=document.getElementById('rwGroup'), previous=select.value;
@@ -130,6 +143,7 @@ function rwReportUsable(report) {
 }
 function drawRatingWorkspace() {
   if(typeof rwOverview==="function")rwOverview();
+  document.getElementById('rwDetail').classList?.toggle('rwQuick',!!RW.quick);
   const selected=RW.products.filter(p=>RW_SELECTED.has(p.nm_id));
   const stars={1:0,2:0,3:0,4:0,5:0};
   selected.forEach(p=>{for(let star=1;star<=5;star++) stars[star]+=Number(p.stars[star] || 0);});
@@ -143,6 +157,7 @@ function drawRatingWorkspace() {
   const api=RW.source==='wb_api';
   info.textContent=api ? `WB API · ${RW.period_from} — ${RW.period_to} · ${selected.length?'Оценок в составе — '+sumReport('total').toLocaleString('ru-RU'):'Выберите товары для расчёта'}` : !selected.length?'Выберите товары или загрузите отчёт.':!covered.length?'Для выбранных товаров ещё нет отчёта WB. Загрузите его для расчёта.':
     `Отчёт есть для ${covered.length} из ${selected.length} товаров. Период: ${periods.join('; ')}. Исключено: ${sumReport('excluded')}; не прошли модерацию: ${sumReport('moderation')}; отложено: ${sumReport('deferred')}. ${sources.join('; ')}${invalid.length?` Корректировки WB у ${invalid.length} товаров учтены со знаком минус.`:''}${complete?'':periods.length===1 && covered.length===selected.length?' В итоге по отдельным звёздам остались отрицательные значения — прогноз недоступен.':' Для общего расчёта загрузите отчёты за одинаковый период для всех выбранных товаров.'}`;
+  if(RW.quick)info.textContent='Состав и рейтинг WB доступны. Разбивка по звёздам появится после загрузки годового отчёта.';
   const removals={};
   for(let star=1;star<=4;star++) {
     const input=document.getElementById('rwRemove'+star); const available=complete?stars[star]:0; input.max=available; input.disabled=!complete;
