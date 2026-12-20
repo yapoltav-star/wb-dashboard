@@ -1045,7 +1045,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <link rel="stylesheet" href="/static/competitor-detail.css?v=20261127">
 <script src="/static/competitor-detail.js?v=20261127"></script>
 <link rel="stylesheet" href="/static/warehouse.css?v=1">
-<link rel="stylesheet" href="/static/groups.css?v=2"></head>
+<link rel="stylesheet" href="/static/groups.css?v=keys1"></head>
 <body>
 
 <div class="topbar">
@@ -1103,12 +1103,15 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <!-- РОСТ ПРОДАЖ -->
 <div class="page" id="page-group-sales">
   <div class="toolbar" style="flex-wrap:wrap"><h2 style="margin:0;font-size:20px">По склейкам</h2>
+    <button class="filter-btn on" aria-pressed="true" id="gsTabTotals" onclick="gkMode(false)">Сводка</button>
+    <button class="filter-btn" aria-pressed="false" id="gkTab" onclick="gkMode(true)">Поисковые ключи</button>
     <select id="gsDays" aria-label="Полные дни" onchange="gsLoad()"><option value="1">Вчера</option><option value="3">3 дня</option><option selected value="7">7 дней</option><option value="14">14 дней</option></select>
-    <input type="search" id="gsFind" placeholder="Артикул или nmID" aria-label="Найти в склейках" oninput="gsDraw()">
+    <input type="search" id="gsFind" placeholder="Артикул или nmID" aria-label="Найти в склейках" oninput="gsDraw();gkDraw()">
+    <input hidden type="search" id="gkQuery" placeholder="Например, смарт часы женские" aria-label="Поиск по ключу" oninput="gkLimit.clear();gkDraw()">
     <button class="action-btn" onclick="gsLoad(true)">Обновить</button>
   </div>
   <div id="gsDates" class="gs-note"></div><div id="gsStatus" class="gs-note" role="status"></div>
-  <div id="gsRoot"></div>
+  <div id="gsRoot"></div><div id="gkView" hidden></div>
   <p class="gs-note">Все заказы — по воронке WB. ДРР — весь расход на рекламу / сумма всех заказов. В поиске учитываем только прямые рекламные заказы. Остатки WB без FBS на момент загрузки. Состав склеек — по последней сверке в «Рейтинге».</p>
 </div>
 <div class="page" id="page-sales-pace">
@@ -2249,7 +2252,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 
 <script defer src="/static/warehouse.js?v=mk1"></script>
 <script src="/static/rating-workspace.js?v=quick-20261221"></script>
-<script src="/static/groups.js?v=2"></script>
+<script src="/static/groups.js?v=keys1"></script>
 <script>
 // Same-origin на Railway и на своём домене; локально — прямой URL Railway.
 const RAILWAY_URL = (typeof location !== 'undefined' && location.hostname
@@ -2340,7 +2343,7 @@ function showSection(sec, btn, updateHistory = true) {
   if(sa) sa.style.display = sec === 'analytics' ? 'flex' : 'none';
   if(sec === 'rating-workspace') showPage('rating-workspace', null);
   else if(sec === 'catalog') showPage('wb-products', null);
-  else if(sec === 'growth' && location.search==='?groups=1') showPage('group-sales',document.getElementById('gsTab'));
+  else if(sec === 'growth' && new URLSearchParams(location.search).get('groups')==='1') showPage('group-sales',document.getElementById('gsTab'));
   else if(sec === 'growth') showPage('sales-pace', document.querySelector('#subnav-growth .sn-item'));
   else if(sec === 'promotions') showPage('promo-cal', document.querySelector('#subnav-promotions .sn-item'));
   else if(sec === 'supplies') showPage('inventory', document.querySelector('#subnav-supplies .sn-item'));
@@ -2799,9 +2802,10 @@ function showPage(id, btn) {
   if(id === 'prices') renderSppPrices(true);
   if(id === 'giveaway') renderGiveawayCalc();
   if(id === 'sales-pace' || id === 'group-sales') {
-    const target=id==='group-sales'?'/rnp?groups=1':'/rnp';
+    const showKeys=new URLSearchParams(location.search).get('keys')==='1';
+    const target=id==='group-sales'?'/rnp?groups=1'+(showKeys?'&keys=1':''):'/rnp';
     if(location.pathname+location.search!==target)history.replaceState({section:'growth'},'',target);
-    if(id==='group-sales')gsLoad();else renderSalesPace(true);
+    if(id==='group-sales'){gsLoad();gkMode(showKeys)}else renderSalesPace(true);
   }
   if(id === 'positions') renderPositionsPage();
   if(id === 'boost-history') renderBoostHistory();

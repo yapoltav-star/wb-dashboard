@@ -39,3 +39,17 @@ assert.equal(group.spend,110);assert.equal(group.search,100);
 assert.equal(group.ordersAd,11);assert.equal(group.leaders.length,1);
 assert.equal(group.leaders[0].name,'042');
 assert.equal(context.gsBuild(sample,null)[0].spend,undefined);
+const kwInput={days:7,articles:{1:'042',2:'040',3:'046',4:'048',5:'055'},groups:{A:['1','2','3','4'],B:['5']},rows:{
+  1:{orders:15,stock:25},2:{orders:8,stock:1},3:{orders:10,stock:25},4:{orders:5,stock:12},5:{orders:10,stock:22}}};
+const kw=(nm,orders,spend,views,position,query='смарт часы')=>({nm,query,orders,spend,views,position});
+const [g1,g2]=context.gsKeywordGroups(kwInput,[
+ kw(1,2,300,10,4),kw(1,4,300,30,8,'СМАРТ  часы'),kw(2,7,70,100,2),
+ kw(3,4,40,50,5),kw(4,5,700,25,4),kw(5,9,90,120,1),kw(1,0,45,2,null,'другой')
+]);
+const top=g1.words[0];
+assert.equal(top.orders,22);assert.equal(top.spend,1410);
+assert.deepEqual(Array.from(top.picks,t=>t.m.name),['042','048']);
+assert.equal(top.picks[0].cpo,100);assert.equal(top.picks[0].weighted/top.picks[0].weight,7);
+assert.equal(g2.words[0].picks[0].m.name,'055');
+assert.equal(g1.words[1].picks.length,0);
+console.log('Keywords: grouping, attribution, stock, sample, positions and spend OK');

@@ -100,6 +100,7 @@ function gsToggle(i,btn){
 async function gsLoad(refresh=false){
   const seq=++gsSeq, days=Number(gsEl('gsDays').value);
   gsData=gsZones=null;
+  gkRows=null;gkLimit.clear();gkMessage='';gkDraw();
   gsEl('gsRoot').replaceChildren();gsEl('gsDates').textContent='';
   const status=gsEl('gsStatus');status.textContent='Получаем заказы WB…';
   async function get(url,method='GET'){
@@ -111,7 +112,7 @@ async function gsLoad(refresh=false){
   try{
     const data=await get('/api/group-sales?days='+days+'&refresh='+refresh);
     if(seq!==gsSeq)return;
-    gsData={...data,days};gsDraw();
+    gsData={...data,days};gsDraw();if(!gsEl("gkView").hidden)gkFetch();
     const date=d=>d.split('-').reverse().join('.');
     gsEl('gsDates').textContent=date(data.start)+' — '+date(data.end)+'  ·  Сравнение с '+date(data.past.start)+' — '+date(data.past.end)+'  ·  '+Object.keys(data.groups).length+' склеек';
     status.textContent='Загружаем расходы и поиск…';
@@ -128,7 +129,121 @@ async function gsLoad(refresh=false){
     }
     if(seq!==gsSeq)return;
     if(!report.rows?.length||report.start!==data.start||report.end!==data.end||report.rows.some(r=>r.currency&&r.currency!=='RUB'))throw Error(report.error||'Нет полного отчёта по рекламе');
-    gsZones=report.rows;gsDraw();
+    gsZones=report.rows;gsDraw();gkDraw();
     status.textContent='Реклама WB · '+report.updated.slice(0,16).replace('T',' ')+' МСК'+(report.warning?' · обновление не удалось, показан сохранённый отчёт':'');
-  }catch(e){if(seq===gsSeq)status.textContent=(gsData?'Реклама недоступна. ':'')+e.message;}
+  }catch(e){if(seq===gsSeq&&!gsData){gkMessage=e.message;gkDraw()}if(seq===gsSeq)status.textContent=(gsData?'Реклама недоступна. ':'')+e.message;}
+}
+
+// WB keyword orders are attributed by cluster. They are never added to funnel orders.
+function gsKeywordGroups(data,rows){
+  const index=new Map(), groups=gsBuild(data,null);
+  for(const g of groups){
+    g.words=new Map();
+    for(const m of g.members)index.set(m.id,{g,m});
+  }
+  for(const r of rows){
+    const pair=index.get(String(r.nm)), query=String(r.query||'').trim().toLowerCase().replace(/\s+/g,' ');
+    if(!pair||!query)continue;
+    const {g,m}=pair;
+    if(!g.words.has(query))g.words.set(query,{query,byId:new Map(),spend:0,orders:0});
+    const w=g.words.get(query);
+    if(!w.byId.has(m.id))w.byId.set(m.id,{m,spend:0,orders:0,views:0,clicks:0,atbs:0,weighted:0,weight:0});
+    const t=w.byId.get(m.id);
+    for(const k of ['spend','orders','views','clicks','atbs'])t[k]+=Number(r[k]||0);
+    if(r.position>0&&r.views>0){t.weighted+=r.position*r.views;t.weight+=r.views}
+  }
+  for(const g of groups){
+    g.words=[...g.words.values()];
+    for(const w of g.words){
+      w.items=[...w.byId.values()];
+      for(const t of w.items){
+        w.spend+=t.spend;w.orders+=t.orders;
+        t.cpo=t.orders&&t.spend>0?t.spend/t.orders:null;
+        t.cover=t.m.orders>0&&t.m.stock!=null?Math.floor(t.m.stock*data.days/t.m.orders):null;
+        t.reason=t.orders>t.m.orders&&t.m.orders!=null?'Сверить атрибуцию':
+          t.orders<5?(t.orders?'Мало заказов':'Без заказов'):!t.cpo?'Нет расхода':
+          t.cover==null?'Нет данных о запасе':t.cover<7?'Мало запаса':'';
+      }
+      w.items.sort((a,b)=>(a.cpo??Infinity)-(b.cpo??Infinity)||b.orders-a.orders||b.spend-a.spend);
+      w.picks=w.items.filter(t=>!t.reason).slice(0,2);
+    }
+    g.words.sort((a,b)=>b.spend-a.spend||b.orders-a.orders);
+  }
+  return groups;
+}
+let gkRows=null,gkMessage='',gkRequest=0;
+const gkExpanded=new Set(),gkLimit=new Map();
+function gkMode(show){
+  gsEl('gkView').hidden=gsEl('gkQuery').hidden=!show;
+  gsEl('gsRoot').hidden=gsEl('gsStatus').hidden=show;
+  for(const id of ['gkTab','gsTabTotals']){
+    const on=(id==='gkTab')===show;
+    gsEl(id).classList.toggle('on',on);gsEl(id).setAttribute('aria-pressed',String(on));
+  }
+  const locationUrl=new URL(location.href);
+  if(show)locationUrl.searchParams.set('keys','1');else locationUrl.searchParams.delete('keys');
+  history.replaceState(history.state,'',locationUrl);
+  if(show&&gsData){
+    if(!gkRows&&!gkMessage)gkFetch();else gkDraw();
+  }
+}
+async function gkFetch(){
+  const req=++gkRequest,seq=gsSeq;
+  const {start,end}=gsData;
+  gkMessage='Загружаем поисковые запросы WB…';gkDraw();
+  try{
+    const res=await fetch(RAILWAY_URL+'/api/ads/keywords?'+new URLSearchParams({start,end}),{cache:'no-store'});
+    if(!res.ok)throw Error('Не удалось получить ключи WB. Повтори загрузку.');
+    const data=await res.json();
+    if(req!==gkRequest||seq!==gsSeq)return;
+    if(data.missing?.length)throw Error('Нет статистики за '+data.missing.join(', ')+'. Сравнение за неполный период отключено.');
+    gkRows=gsKeywordGroups(gsData,data.rows);gkMessage='';
+  }catch(e){if(req!==gkRequest||seq!==gsSeq)return;gkMessage=e.message}
+  gkDraw();
+}
+function gkDraw(){
+  const out=gsEl('gkView');
+  if(out.hidden)return;
+  if(!gkRows){
+    out.innerHTML='<p role="status">'+rwEsc(gkMessage||'Получаем заказы WB…')+'</p>'+
+      (gsData&&!gkMessage.includes('Загружаем')?'<button class="action-btn" onclick="gkFetch()">Повторить</button>':'');
+    return;
+  }
+  const normalize=s=>s.toLowerCase().trim().replace(/[-‑–—\s]+/g,' ');
+  const q=normalize(gsEl('gkQuery').value);
+  const overall=new Map(gsBuild(gsData,gsZones).map(g=>[g.name,g.ordersAd>0?g.search/g.ordersAd:null]));
+  const article=gsEl('gsFind').value.toLowerCase().trim();
+  const num=(n,d=0)=>Number.isFinite(n)?n.toLocaleString('ru-RU',{maximumFractionDigits:d}):'—';
+  const rub=(n,d=0)=>Number.isFinite(n)?num(n,d)+' ₽':'—';
+  const blocks=gkRows.map((g,i)=>{
+    if(article&&![g.name,...g.members.map(m=>m.name+' '+m.id)].some(s=>s.toLowerCase().includes(article)))return '';
+    const words=q?g.words.filter(w=>normalize(w.query).includes(q)).sort((a,b)=>Number(normalize(b.query)===q)-Number(normalize(a.query)===q)):g.words;
+    if(q&&!words.length)return '';
+    const average=overall.get(g.name);
+    const limit=gkLimit.get(i)||8;
+    const body=words.slice(0,limit).map(w=>{
+      const key=i+':'+w.query;
+      const label=w.picks.map(t=>{
+        const over=average>0&&t.cpo>average;
+        return '<span>'+rwEsc(t.m.name)+' <b'+(over?' class="gk-high"':'')+'>'+rub(t.cpo)+(over?' ↑':'')+'</b></span>';
+      }).join('');
+      return '<details class="gk-word" data-key="'+rwEsc(key)+'" '+(gkExpanded.has(key)?'open':'')+' ontoggle="gkRemember(this)">'+
+        '<summary><strong>'+rwEsc(w.query)+'</strong><span>'+rub(w.spend)+' · заказов '+num(w.orders)+'</span><span class="gk-picks">'+(label||'Пока без кандидата')+'</span></summary>'+
+        '<div class="gk-scroll"><table><thead><tr>'+['Артикул','Заказ, ₽','Заказы','Расход, ₽','Показы','Клики','CTR','CPC, ₽','Корзины','Позиция','Запас WB'].map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+
+        w.items.map(t=>{
+          const rank=w.picks.indexOf(t);
+          const info=rank>=0?(rank===0?'Первый кандидат':'Второй кандидат'):t.reason||'Дороже лидеров';
+          return '<tr><td>'+rwEsc(t.m.name)+'<small class="'+(rank>=0?'gk-best':'')+'">'+info+'</small></td>'+
+            [num(t.cpo,2),num(t.orders),num(t.spend,2),num(t.views),num(t.clicks),t.views?num(t.clicks*100/t.views,2)+'%':'—',t.clicks?num(t.spend/t.clicks,2):'—',num(t.atbs),t.weight?num(t.weighted/t.weight,1):'—',t.cover==null?'—':t.cover+' дн.'].map(x=>'<td>'+x+'</td>').join('')+'</tr>';
+        }).join('')+'</tbody></table></div></details>';
+    }).join('');
+    return '<section class="gk-block"><h3>'+rwEsc(g.name)+' <small>Запросов '+words.length+(q?' · расход по совпадениям ':' · расход ')+rub(words.reduce((s,w)=>s+w.spend,0))+(average?' · поиск в среднем '+rub(average)+' за заказ':'')+'</small></h3>'+
+      (body?'<div class="gk-head"><span>Запрос</span><span>Расход и заказы WB</span><span>Кандидаты · цена заказа</span></div>'+body:'<p class="gs-note">В отчёте WB нет ключей этой склейки.</p>')+
+      (words.length>limit?'<button class="action-btn" onclick="gkLimit.set('+i+','+(limit+20)+');gkDraw()">Ещё '+Math.min(20,words.length-limit)+'</button>':'')+'</section>';
+  }).join('');
+  out.innerHTML='<p class="gs-note">Запросы по убыванию расхода. Нажми на запрос для сравнения карточек. До двух кандидатов по минимальной цене заказа, от 5 заказов по ключу и запаса WB на 7 дней. '+(gsZones?'↑ — дороже среднего заказа из поиска по склейке.':'Средняя цена заказа по поиску пока недоступна.')+' Рейтинг по цене заказа не учитывает маржу. Заказы по ключам учитываются по атрибуции WB. Ставки не меняются.</p>'+(blocks||'<p>Совпадений нет. Проверь запрос или артикул.</p>');
+}
+function gkRemember(el){
+  if(!el.isConnected)return;
+  if(el.open)gkExpanded.add(el.dataset.key);else gkExpanded.delete(el.dataset.key);
 }
