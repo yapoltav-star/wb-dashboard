@@ -10661,7 +10661,7 @@ def dashboard_data():
         return ("neg", days, r.json() if r.is_success else [])
 
     def load_settings():
-        r = _dash_get("settings?select=key,value&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
+        r = _dash_get("settings?select=key,value&key=not.like.mk_stocks_v1:*&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
         out = {}
         if r.is_success:
             for row in r.json():
@@ -10893,6 +10893,8 @@ def build_nm_to_vendor_map() -> dict:
         m[int(nm)] = _norm_vendor_key(art)
     return m
 
+from mk_stock import register as register_mk_stock
+register_mk_stock(app, _msk_now, get_setting_json, save_setting_value)
 from warehouse_api import register as register_warehouse
 register_warehouse(app, SUPABASE_URL, sb_headers, _msk_now, build_nm_to_vendor_map, _funnel_products_range)
 

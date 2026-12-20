@@ -12,3 +12,5 @@ test_ad_zones.py проверяет кампании, период и повто
 test_ad_keywords.py — точный фильтр кластера, агрегация и формат WB.
 
 Поставки — python3 -m unittest discover -s tests -p test_supply_inbound.py и node tests/supply_matrix.cjs из корня.
+
+test_mk_stock.py — проверка Excel mKeeper, нижних границ, фильтра и итогов.

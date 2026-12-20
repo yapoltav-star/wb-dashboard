@@ -97,6 +97,16 @@ const warehouse=(()=>{
     }
     draw();
   }
+  function mkDetail(model){
+    if(!db.mk?.captured)return '';
+    return model.cards.flatMap(c=>c.nms.map(n=>{
+      const item=db.mk.items[n];
+      if(!item)return '<br><b>'+esc(c.vc)+'</b> · в mKeeper нет строки';
+      const lines=Object.entries(item.wh).sort((a,b)=>parseInt(String(b[1]).replace('>',''))-parseInt(String(a[1]).replace('>','')));
+      const part=fbs=>lines.filter(([w])=>/^FBS/i.test(w)===fbs).map(([w,x])=>esc(w)+' '+esc(x)).join(' · ');
+      return '<br><b>'+esc(c.vc)+' · mKeeper '+stamp(db.mk.captured)+' МСК</b> · '+(part(false)||'нет данных')+(part(true)?'<br><b>FBS</b> '+part(true):'');
+    })).join('');
+  }
   function draw(){
     const kits=tab==='kits', q=query.trim().toLowerCase();
     const date=String(own.as_of||'').split('.').reverse().join('-');
@@ -108,7 +118,7 @@ const warehouse=(()=>{
     const sum=k=>list.reduce((s,r)=>s+r[k],0);
     const warnings=[!rows.complete&&'Неполная история заказов. Прогноз отключён',flow.stale&&'Поставки из кэша',!own.fresh&&!kits&&'Проверь свой склад перед закупкой',flow.review?.length&&!kits?'Вне расчёта старых поставок: '+flow.review.length:''].filter(Boolean);
     el('ivnote').innerHTML=`<b>${kits?'Артикулов':'Моделей'} ${list.length} · Заказано ${num(sum('orders'))} · На WB ${num(sum('wb'))}</b>
-      <span>${db.dates[period-1]} — ${db.dates[0]} · Остатки WB ${stamp(db.updated)} · Поставки ${stamp(flow.ts*1000)} МСК · Свой склад ${esc(own.as_of||'без даты')}</span>
+      <span>${db.dates[period-1]} — ${db.dates[0]} · Остатки WB ${stamp(db.updated)} · Поставки ${stamp(flow.ts*1000)} МСК · mKeeper ${db.mk?.captured?stamp(db.mk.captured)+' МСК · '+Object.keys(db.mk.items).length+' карточек':'ждём первую выгрузку'} · Свой склад ${esc(own.as_of||'без даты')}</span>
       <div>Заказы из воронки WB, без Ozon. ${kits?'Основная модель расходуется по 1 шт. на заказ. Цены комплектующих вводятся вручную.':'Дни — по доступному остатку и с учётом пути. Отгрузка учитывает также план на 7 дней. Закупка указана до учёта заказов у поставщика.'}
       <strong>${warnings.join(' · ')}</strong></div>`;
     const headers=kits?['Артикул','Основная модель','Доп. детали','Заказы','На WB','Себест., ₽','Состав']:
@@ -122,7 +132,7 @@ const warehouse=(()=>{
       const r=list[i];
       if(kits)return '<tr>'+v.slice(0,-1).map(cell).join('')+'<td><button data-kit="'+i+'">'+v.at(-1)+'</button></td></tr>';
       return `<tr><td><button class="ivtoggle" data-expand="${i}" aria-expanded="false">▸ ${esc(r.cards[0].vc)}${r.cards.length>1?' +'+(r.cards.length-1):''}</button>${r.name!==r.cards[0].vc?'<small>'+esc(r.name)+'</small>':''}</td>${v.map((x,j)=>j?cell(x,j):'').join('')}</tr>
-      <tr hidden class="ivmore"><td colspan="12"><b>Артикулы и заказы</b> ${r.cards.map(c=>esc(c.vc)+' · '+c.orders).join(' / ')}<br><b>План на 7 дней</b> ${r.planned} шт. · <b>Остатки WB</b> ${[...r.wh].sort((a,b)=>b[1]-a[1]).map(([w,n])=>esc(w)+' '+n).join(' · ')||'нет'}</td></tr>`;
+      <tr hidden class="ivmore"><td colspan="12"><b>Артикулы и заказы</b> ${r.cards.map(c=>esc(c.vc)+' · '+c.orders).join(' / ')}<br><b>План на 7 дней</b> ${r.planned} шт. · <b>Остатки WB</b> ${[...r.wh].sort((a,b)=>b[1]-a[1]).map(([w,n])=>esc(w)+' '+n).join(' · ')||'нет'}${mkDetail(r)}</td></tr>`;
     }).join('')+'</tbody></table>'+(list.length?'':'<div class="empty">Нет совпадений</div>');
     el('ivgrid').onclick=e=>{
       const b=e.target.closest('button');if(!b)return;

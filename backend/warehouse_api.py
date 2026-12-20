@@ -65,10 +65,11 @@ def register(app, url, headers, clock, vendor_map, funnel):
                 name = row['warehouse_name'] or 'Без склада'
                 wh[name] = wh.get(name, 0) + row['quantity']
             config = next(pages(client, 'settings', key='eq.'+KEY, select='value,updated_at'), {})
+            latest = next(pages(client, 'settings', key='like.mk_stocks_v1:*', select='value',order='key.desc'), {})
         mapping = vendor_map()
         for nm, p in products.items():
             p['vendor'] = mapping.get(int(nm))
-        return dict(products=products, dates=[(end-timedelta(days=i)).isoformat() for i in range(28)],
+        return dict(products=products, mk=json.loads(latest.get('value') or '{}'), dates=[(end-timedelta(days=i)).isoformat() for i in range(28)],
                     updated=updated, version=config.get('updated_at'),
                     kits=json.loads(config.get('value') or '{}'))
 
