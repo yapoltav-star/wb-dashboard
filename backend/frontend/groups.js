@@ -174,6 +174,7 @@ function gsKeywordGroups(data,rows){
 let gkRows=null,gkMessage='',gkRequest=0;
 const gkExpanded=new Set(),gkLimit=new Map();
 function gkMode(show){
+  advisorMode(false);
   gsEl('gkView').hidden=gsEl('gkQuery').hidden=!show;
   gsEl('gsRoot').hidden=gsEl('gsStatus').hidden=show;
   for(const id of ['gkTab','gsTabTotals']){
@@ -181,6 +182,7 @@ function gkMode(show){
     gsEl(id).classList.toggle('on',on);gsEl(id).setAttribute('aria-pressed',String(on));
   }
   const locationUrl=new URL(location.href);
+  locationUrl.searchParams.delete('advisor');
   if(show)locationUrl.searchParams.set('keys','1');else locationUrl.searchParams.delete('keys');
   history.replaceState(history.state,'',locationUrl);
   if(show&&gsData){

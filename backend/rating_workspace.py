@@ -203,3 +203,29 @@ def register_rating_workspace(app, deps):
                 entry = dict(rows=rows, start=str(start), end=str(end), past=past, ts=time.time())
                 sales_cache[days] = entry
         return dict(**entry,groups=groups,articles={c['nm_id']:c['article'] for c in cards})
+
+    advice_lock = threading.Lock()
+    advice_cache = {}
+
+    @app.get('/api/group-bid-advice')
+    def group_bid_advice(refresh: bool = False):
+        from group_bid_advice import snapshots, live_bids, evaluate
+        api = deps()
+        sales = group_sales(days=7)
+        with advice_lock:
+            age = time.time()-advice_cache.get('ts',0)
+            if (age < (30 if refresh else 600) and advice_cache.get('end')==sales['end']
+                    and advice_cache.get('groups')==sales['groups']):
+                return advice_cache['data']
+            try:
+                daily = snapshots(api,sales['end'])
+                bids = live_bids(api)
+                rows = evaluate(sales,daily,bids)
+            except Exception as exc:
+                api['logger'].warning('Search advice unavailable: %s',type(exc).__name__)
+                detail = str(exc) if str(exc).startswith('Нет данных по ключам за ') else 'Не удалось сверить ставки и статистику WB'
+                raise HTTPException(503,detail)
+            result = dict(rows=rows,mode='read_only',start=sales['start'],end=sales['end'],
+                          updated=api['_msk_now']().strftime('%d.%m %H:%M'),bid_count=len(bids))
+            advice_cache.update(data=result,ts=time.time(),end=sales['end'],groups=sales['groups'])
+            return result
