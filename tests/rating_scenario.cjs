@@ -27,8 +27,8 @@ console.log('Signed WB corrections are aggregated once, with invalid negative to
 vm.runInContext(fs.readFileSync(__dirname+'/../frontend/groups.js','utf8'),context);
 assert.equal(context.groupRating([null,5,4.9]).value,'4,9–5,0');
 assert.equal(context.groupRating([null,0]).value,'—');
-const sample={articles:{1:'042',2:'040'},groups:{A:['1','2','1']},rows:{
-  1:{orders:15,amount:1000,stock:5},2:{orders:8,amount:4000,stock:0}}};
+const sample={days:7,articles:{1:'042',2:'040'},groups:{A:['1','2','1']},rows:{
+  1:{orders:15,amount:1000,stock:25},2:{orders:8,amount:4000,stock:1}}};
 const [group]=context.gsBuild(sample,[
   {nmId:1,placement:'search',conversionType:'direct',sum:90,orders:6},
   {nmId:1,placement:'search',conversionType:'associated',sum:0,orders:20},

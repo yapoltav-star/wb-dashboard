@@ -49,7 +49,7 @@ function gsBuild(data, zones){
       const valid=members.filter(m=>Number.isFinite(m[field]));
       if(valid.length)g[field]=valid.reduce((sum,m)=>sum+m[field],0);
     }
-    const leaders=members.filter(m=>m.ordersAd>=5&&m.search>0&&m.stock>0&&m.orders>0&&m.ordersAd<=m.orders)
+    const leaders=members.filter(m=>m.ordersAd>=5&&m.search>0&&m.stock>0&&m.orders>0&&m.ordersAd<=m.orders&&m.stock*data.days>=7*m.orders)
       .sort((a,b)=>a.search/a.ordersAd-b.search/b.ordersAd).slice(0,2);
     for(const m of leaders)m.leader=true;
     g.leaders=leaders;
@@ -68,7 +68,7 @@ function gsDraw(){
   function line(m,i){
     const group=!!m.members, open=gsOpen.has(m.name);
     const delta=m.previous!=null&&m.orders!=null?m.orders-m.previous:null;
-    const hint=group?m.members.length+' карт. · '+(m.leaders.length?m.leaders.map(l=>rwEsc(l.name)).join(' / '):'без лидера'):
+    const hint=group?m.members.length+' карт. · '+(!gsZones?'нет данных поиска':m.leaders.length?m.leaders.map(l=>rwEsc(l.name)).join(' / '):'без лидера'):
       (m.leader?'<em>Кандидат в лидеры</em>':m.id);
     const tag=group?'button':'div';
     return '<'+tag+' class="gs-line '+(group?'gs-row':'gs-item')+'" '+(group?'aria-expanded="'+open+'" onclick="gsToggle('+i+',this)"':'')+'>'+
@@ -85,7 +85,7 @@ function gsDraw(){
     if(q&&![g.name,...g.members.map(m=>m.name+' '+m.id)].some(s=>s.toLowerCase().includes(q)))return '';
     return line(g,i)+(gsOpen.has(g.name)?g.members.map(m=>line(m)).join(''):'');
   }).join('');
-  gsEl('gsRoot').innerHTML=html?'<div class="gs-note">Раскрой склейку для сравнения. Кандидаты — до двух карточек с самой низкой ценой заказа в поиске, от 5 прямых заказов и с остатком WB. Это отбор для проверки, ставки не меняются.</div><div class="gs-list"><div class="gs-line gs-head">'+
+  gsEl('gsRoot').innerHTML=html?'<div class="gs-note">Раскрой склейку для сравнения. Кандидаты — до двух карточек с самой низкой ценой заказа в поиске, от 5 прямых заказов и с запасом WB от 7 дней. Это отбор для проверки, ставки не меняются.</div><div class="gs-list"><div class="gs-line gs-head">'+
     ['Склейка / кандидаты','Все заказы','Сумма','Реклама','ДРР','На WB','Поиск, ₽','Клики','Заказы из поиска','Цена заказа'].map(x=>cell(x)).join('')+'</div>'+html+'</div>':'Склейки не найдены';
 }
 function gsToggle(i,btn){
