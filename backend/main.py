@@ -4961,70 +4961,47 @@ def parse_wb_dt(s: str):
     except (ValueError, TypeError):
         return None
 
-def fetch_planned_supplies_qty() -> dict:
-    """Возвращает {nmId: суммарное количество} по поставкам (FBW), у которых дата
-    поставки (supplyDate) попадает в ближайшие 7 дней, и которые ещё не приняты складом
-    (factDate пусто) — то есть реально едут/запланированы, а не черновик и не уже приехали."""
-    try:
-        resp = httpx.post(
-            f"{WB_SUPPLIES_URL}/api/v1/supplies",
-            headers=wb_headers(), params={"limit": 1000, "offset": 0},
-            json={}, timeout=30
-        )
-        if not resp.is_success:
-            logger.error(f"WB supplies list error {resp.status_code} {resp.text[:300]}")
-            return {}
-        supplies = resp.json()
-        if not isinstance(supplies, list):
-            logger.error(f"WB supplies list unexpected shape: {str(supplies)[:300]}")
-            return {}
-    except Exception as e:
-        logger.error(f"WB supplies list exception: {e}")
-        return {}
+from supply_inbound import collect as collect_inbound
 
-    now = datetime.now(timezone.utc).replace(tzinfo=None)
-    horizon = now + timedelta(days=7)
-    qualifying = []
-    for s in supplies:
-        if s.get("factDate"):
-            continue
-        sd = s.get("supplyDate")
-        if not sd:
-            continue
-        try:
-            d = datetime.fromisoformat(str(sd).replace("Z", "+00:00")).replace(tzinfo=None)
-        except (ValueError, TypeError):
-            continue
-        if now <= d <= horizon:
-            sid, is_preorder = s.get("supplyID"), False
-            if not sid:
-                sid, is_preorder = s.get("preorderID"), True
-            if sid:
-                qualifying.append((sid, is_preorder))
+_INBOUND_LOCK = threading.Lock()
+_INBOUND_CACHE = {}
 
-    logger.info(f"Planned FBW supplies in next 7 days: {len(qualifying)}")
-    planned = {}
-    for sid, is_preorder in qualifying:
+
+def inbound_snapshot(force=False):
+    with _INBOUND_LOCK:
+        if not _INBOUND_CACHE:
+            _INBOUND_CACHE.update(get_setting_json("supply_inbound_v1") or {})
+        if not force and time.time() - _INBOUND_CACHE.get("ts", 0) < 600:
+            return dict(_INBOUND_CACHE)
         try:
-            params = {"limit": 1000, "offset": 0}
-            if is_preorder:
-                params["isPreorderID"] = "true"
-            gresp = httpx.get(
-                f"{WB_SUPPLIES_URL}/api/v1/supplies/{sid}/goods",
-                headers=wb_headers(), params=params, timeout=20
-            )
-            if not gresp.is_success:
-                logger.error(f"WB supply goods error supply={sid} {gresp.status_code} {gresp.text[:200]}")
-                continue
-            for item in gresp.json():
-                nm = item.get("nmID") or item.get("nmId")
-                qty = item.get("quantity", 0) or 0
-                if nm:
-                    planned[nm] = planned.get(nm, 0) + qty
-        except Exception as e:
-            logger.error(f"WB supply goods exception supply={sid}: {e}")
-        time.sleep(0.1)
-    return planned
+            with httpx.Client(timeout=20, headers=wb_headers()) as client:
+                def fetch(path, offset, body):
+                    for attempt in range(3):
+                        res = client.request("GET" if body is None else "POST",
+                            WB_SUPPLIES_URL + "/api/v1/supplies" + path,
+                            params={"limit": 1000, "offset": offset}, json=body)
+                        if res.status_code != 429 or attempt == 2:
+                            res.raise_for_status()
+                            return res.json()
+                        time.sleep(min(30, max(6, int(res.headers.get("X-Ratelimit-Retry", 10)))))
+                today = datetime.now(timezone(timedelta(hours=3))).date()
+                snapshot = collect_inbound(fetch, today)
+            snapshot["ts"] = int(time.time())
+            _INBOUND_CACHE.update(snapshot)
+            if not save_setting_value("supply_inbound_v1", snapshot):
+                logger.warning("Unable to persist supply snapshot")
+            return snapshot
+        except Exception:
+            logger.exception("Incomplete WB supply refresh")
+            if _INBOUND_CACHE:
+                return dict(_INBOUND_CACHE, stale=True)
+            raise HTTPException(503, "Не удалось получить состав поставок WB")
+
+
+@app.get("/api/supply-inbound")
+def supply_inbound():
+    return JSONResponse(inbound_snapshot(), headers={"Cache-Control": "no-store"})
+
 
 def sync_supply():
     if not WB_TOKEN:
@@ -5088,7 +5065,8 @@ def sync_supply():
         logger.error(f"sync_supply: stock_warehouses fetch error {e}")
         stock_map = {}
 
-    planned_map = fetch_planned_supplies_qty()
+    snapshot = inbound_snapshot(force=True)
+    planned_map = {int(k): v["planned"] for k, v in snapshot["items"].items()}
 
     def resolve_supply_vendor(nm_id, fallback=""):
         try:

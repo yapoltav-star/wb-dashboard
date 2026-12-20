@@ -10,3 +10,5 @@
 test_ad_zones.py проверяет кампании, период и повторное чтение снимка без обращения к WB.
 
 test_ad_keywords.py — точный фильтр кластера, агрегация и формат WB.
+
+Поставки — python3 -m unittest discover -s tests -p test_supply_inbound.py и node tests/supply_matrix.cjs из корня.

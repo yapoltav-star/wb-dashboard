@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const src=fs.readFileSync('frontend/index.html','utf8');
+for(const m of src.matchAll(/<script(?: [^>]*)?>([\s\S]*?)<\/script>/g))new Function(m[1]);
+const SUPPLY_REPORT=['a','b','c'].map(warehouse_name=>({warehouse_name,nm_id:1,vendor_code:'037',planned_supply_qty:200,period_days:5,ordered_qty:20,current_stock:4}));
+const inboundSnapshot={items:{1:{planned:3,transit:5,gate:6},2:{transit:7,vendor:'055'}}};
+const document={getElementById:()=>({value:''})},TARGET_DAYS=5,OWN_WH_BY_VENDOR={},SUPPLY_PINNED=[];
+const isWhEnabled=w=>w!=='c',reconcileWhOrder=a=>a,ownStockCoverClass=()=>null;
+const build=eval(src.slice(src.indexOf('function netSupply('),src.indexOf('// stock/need:'))+';buildSupplyMatrix');
+const [a,b]=build().articles;
+assert.equal(a.totalRecommend,18);
+assert.equal(a.withInbound,19);
+assert.equal(a.cells.a.recommend+a.cells.b.recommend,18);
+assert.equal(b.withInbound,7);
+inboundSnapshot.items[1].gate=300;
+assert.equal(build().articles[0].totalRecommend,0);

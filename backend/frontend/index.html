@@ -3078,6 +3078,7 @@ async function triggerSupplySync() {
   if(info) info.textContent = 'Запросили у WB остатки и заказы, обычно готово за 2–3 минуты...';
   try {
     await fetch(`${RAILWAY_URL}/api/sync-supply-full`, { method: 'POST' });
+    if(inboundSnapshot) inboundSnapshot.stale=true;
     setTimeout(async () => {
       await loadData();
       if(document.getElementById('page-supply-recs').classList.contains('on')) renderSupplyRecs();
@@ -7255,6 +7256,36 @@ async function toggleWhEnabled(encodedName, e) {
   }
 }
 
+let inboundSnapshot, inboundRequest;
+async function loadInbound() {
+  if(inboundSnapshot && !inboundSnapshot.stale && Date.now()-inboundSnapshot.ts*1000 < 600000) return;
+  if(!inboundRequest) inboundRequest = fetch(RAILWAY_URL+'/api/supply-inbound',{cache:'no-store'})
+    .then(async r=>{
+      if(!r.ok) throw Error('WB');
+      const data=await r.json();
+      if(!data.items || !data.ts) throw Error('WB');
+      inboundSnapshot=data;
+    }).catch(()=>{ if(inboundSnapshot) inboundSnapshot.stale=true; })
+    .finally(()=>{inboundRequest=null;});
+  await inboundRequest;
+}
+
+// Allocate the net requirement, never the incoming batch itself, across deficits.
+function netSupply(cells, inbound) {
+  const active = Object.entries(cells).filter(([,c])=>c?.enabled && c.recommend>0)
+    .sort(([a],[b])=>a.localeCompare(b));
+  const gross = active.reduce((sum,[,c])=>sum+c.recommend,0);
+  const net = Math.max(0, gross-inbound);
+  let cumulative=0, given=0;
+  for(const [,cell] of active) {
+    cumulative+=cell.recommend;
+    const target=Math.round(cumulative*net/gross);
+    cell.recommend=target-given;
+    given=target;
+  }
+  return net;
+}
+
 function buildSupplyMatrix() {
   const q = (document.getElementById('srSearch').value||'').toLowerCase();
 
@@ -7279,7 +7310,7 @@ function buildSupplyMatrix() {
         vendor_code: isRealVendor(r.vendor_code, nm) ? r.vendor_code : (r.vendor_code || String(nm || '')),
         nm_id: nm,
         barcode: r.barcode || '',
-        plannedQty: r.planned_supply_qty || 0,
+
         byWh: {},
       };
     }
@@ -7287,7 +7318,7 @@ function buildSupplyMatrix() {
     if(isRealVendor(r.vendor_code, nm)) a.vendor_code = r.vendor_code;
     if(r.nm_id && !a.nm_id) a.nm_id = r.nm_id;
     if(r.barcode && !a.barcode) a.barcode = r.barcode;
-    if(r.planned_supply_qty) a.plannedQty = r.planned_supply_qty;
+
     // при дублях по складу берём строку с большим остатком / заказами
     const prev = a.byWh[r.warehouse_name];
     if(!prev || (r.current_stock||0) + (r.ordered_qty||0) >= (prev.current_stock||0) + (prev.ordered_qty||0)) {
@@ -7295,10 +7326,13 @@ function buildSupplyMatrix() {
     }
   });
 
+  for(const [nm,row] of Object.entries(inboundSnapshot.items)) {
+    if(!byArticle['nm:'+nm]) byArticle['nm:'+nm]={vendor_code:row.vendor||nm,nm_id:nm,barcode:row.barcode,byWh:{}};
+  }
   let articles = Object.keys(byArticle).map(key => {
     const a = byArticle[key];
     const vc = a.vendor_code;
-    let rawRecommend = 0;
+
     let wbStock = 0;
     let periodOrders = 0;
     let periodBuyouts = 0;
@@ -7314,19 +7348,19 @@ function buildSupplyMatrix() {
       const recommend = dailyRate > 0 ? Math.max(0, Math.round(dailyRate * TARGET_DAYS - (r.current_stock||0))) : 0;
       cells[w] = {...r, dailyRate, daysLeft, recommend, enabled};
       if(enabled) {
-        rawRecommend += recommend;
+
         wbStock += (r.current_stock || 0);
         periodOrders += (r.ordered_qty || 0);
         periodBuyouts += (r.buyout_qty || 0);
         if(r.period_days) periodDays = r.period_days;
       }
     });
-    const plannedQty = a.plannedQty || 0;
-    const totalRecommend = Math.max(0, rawRecommend - plannedQty);
+    const {planned:plannedQty=0,transit=0,gate=0}=inboundSnapshot.items[a.nm_id]||{};
+    const totalRecommend=netSupply(cells,plannedQty+transit+gate);
     const ow = OWN_WH_BY_VENDOR[vc] || {};
     return {
       vendor_code: vc, nm_id: a.nm_id, barcode: a.barcode, cells,
-      plannedQty, totalRecommend, wbStock,
+      plannedQty, transit, gate, withInbound:wbStock+transit+gate, totalRecommend, wbStock,
       periodOrders, periodBuyouts, periodDays,
       ownStock: ow.family_stock != null ? ow.family_stock : (ow.stock || 0),
       ownFamily: ow.family || [vc],
@@ -7605,6 +7639,9 @@ function renderSupplyMatrixTable(matrix) {
       </td>
       <td class="m-info">${a.plannedQty>0?fmt(a.plannedQty):'—'}</td>
       <td class="m-info" title="Сумма остатков по включённым складам WB">${fmt(a.wbStock||0)}</td>
+      <td class="m-info">${fmt(a.transit)}</td>
+      <td class="m-info">${fmt(a.gate)}</td>
+      <td class="m-info">${fmt(a.withInbound)}</td>
       <td class="m-info" title="Сумма заказов по включённым складам за ${periodDays} дн.${a.periodBuyouts ? ' · выкупы: ' + fmt(a.periodBuyouts) : ''}">${fmt(a.periodOrders||0)}</td>
       <td class="m-info ${ownCls}" title="${famTip}"><span class="${a.totalRecommend>0?'m-recommend':'m-recommend zero'}">${a.totalRecommend>0?'+'+fmt(a.totalRecommend):'—'}</span></td>
       <td class="m-info ${ownCls}" title="${famTip}">${ownVal}</td>
@@ -7623,6 +7660,8 @@ function renderSupplyMatrixTable(matrix) {
     });
     return { stock, orders, recommend };
   });
+  const totTransit=articles.reduce((n,a)=>n+a.transit,0);
+  const totGate=articles.reduce((n,a)=>n+a.gate,0);
   const totPlanned = articles.reduce((s,a) => s + (a.plannedQty||0), 0);
   const totRecommend = articles.reduce((s,a) => s + (a.totalRecommend||0), 0);
   const totWbStock = articles.reduce((s,a) => s + (a.wbStock||0), 0);
@@ -7644,6 +7683,9 @@ function renderSupplyMatrixTable(matrix) {
       <td class="mcol-art"><div class="art">Итого</div><div class="nmid">${fmt(articles.length)} арт. · складов ${warehouses.length}/${(allWh||[]).length}</div></td>
       <td class="m-info">${totPlanned>0?fmt(totPlanned):'—'}</td>
       <td class="m-info" title="Сумма остатков по включённым складам WB">${fmt(totWbStock)}</td>
+      <td class="m-info">${fmt(totTransit)}</td>
+      <td class="m-info">${fmt(totGate)}</td>
+      <td class="m-info">${fmt(totWbStock+totTransit+totGate)}</td>
       <td class="m-info" title="Сумма заказов по включённым складам за ${periodDays} дн.">${fmt(totPeriodOrders)}</td>
       <td class="m-info"><span class="${totRecommend>0?'m-recommend':'m-recommend zero'}">${totRecommend>0?'+'+fmt(totRecommend):'—'}</span></td>
       <td class="m-info" title="Сумма по нашему складу не считается — остатки семей дублируются">—</td>
@@ -7658,12 +7700,15 @@ function renderSupplyMatrixTable(matrix) {
     <thead>
       <tr>
         <th class="mcol-art" rowspan="2">Артикул продавца${SHOW_BARCODE ? ' / Баркод' : ''}</th>
-        <th colspan="5" class="m-info">Общая информация</th>
+        <th colspan="8" class="m-info">Общая информация</th>
         ${whHead1}
       </tr>
       <tr>
-        <th class="mhead m-info">Уже запланировано в поставке</th>
+        <th class="mhead m-info">В плане · 7 дн.</th>
         <th class="mhead m-info">Остаток WB</th>
+        <th class="mhead m-info" title="Отгрузка разрешена">В пути</th>
+        <th class="mhead m-info" title="Отгружено на воротах WB">На воротах</th>
+        <th class="mhead m-info" title="Остаток WB + в пути + на воротах. План исключён.">Общий запас<br>с поставками</th>
         <th class="mhead m-info" title="Сумма заказов по включённым складам за окно продаж">Продажи ${periodDays}д</th>
         <th class="mhead m-info">Поставить всего</th>
         <th class="mhead m-info">Наш склад${OWN_WH && OWN_WH.as_of ? `<div style="font-size:9px;font-weight:500;color:var(--wb-muted);text-transform:none;letter-spacing:0;margin-top:2px">на ${OWN_WH.as_of}</div>` : ''}</th>
@@ -7709,7 +7754,12 @@ async function renderSupplyRecs() {
   }
   document.getElementById('barcodeToggleBtn').classList.toggle('primary', SHOW_BARCODE);
   document.getElementById('supplyRoot').innerHTML = '<div class="loading"><div class="spinner"></div><span>Сверяем с нашим складом...</span></div>';
-  await ensureOwnWarehouseForSupply();
+  await Promise.all([ensureOwnWarehouseForSupply(),loadInbound()]);
+  if(!inboundSnapshot){
+    document.getElementById('supplyCards').innerHTML='';
+    document.getElementById('supplyRoot').innerHTML='<div class="empty">WB не вернул состав поставок. Расчёт приостановлен. <button class="action-btn" onclick="renderSupplyRecs()">Повторить</button></div>';
+    return;
+  }
   updateSupplyOwnWhDateLabel();
   const matrix = buildSupplyMatrix();
   renderSupplyCards(matrix);
@@ -7722,7 +7772,11 @@ async function renderSupplyRecs() {
       · семьи артикулов · отгрузки обоих МП списывают одно и то же.
     </div>`;
   }
-  document.getElementById('supplyRoot').innerHTML = note + renderSupplyMatrixTable(matrix);
+  const snap=inboundSnapshot;
+  const stamp=new Date(snap.ts*1000).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'});
+  const review=snap.review.length ? ' Сверить отдельно поставки старше 30 дней или без даты — № '+snap.review.join(', ')+'.' : '';
+  const info=`<div class="section-sub" style="margin-bottom:10px">${snap.stale?'<strong style="color:var(--red)">WB не обновил поставки. Сохранённые данные</strong>':'Поставки WB'} · ${stamp} МСК. В общем запасе учтены выбранные склады WB, путь и ворота. Из заявки также вычтен план на 7 дней. Остаток заявки распределён пропорционально дефициту складов.${review}</div>`;
+  document.getElementById('supplyRoot').innerHTML = info + note + renderSupplyMatrixTable(matrix);
 }
 
 // ---------- Продвижение (реклама) ----------
