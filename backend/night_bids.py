@@ -83,6 +83,8 @@ def tick(e, now=None):
     s=None
     try:
         s=load(e)
+        if s.get("enabled") is not True:
+            return
         dt=now or datetime.now(MSK)
         day=str(dt.date())
         night=dt.hour<6
@@ -143,10 +145,11 @@ def register(app,e):
     @app.get("/api/ad-automation")
     def status():
         s=load(e)
-        result=dict(sku=SKU,ad=AD,state=s,at=datetime.now(MSK).strftime("%d.%m.%Y %H:%M"))
+        result=dict(enabled=s.get("enabled") is True,sku=SKU,ad=AD,state=s,at=datetime.now(MSK).strftime("%d.%m.%Y %H:%M"))
         try:
             result["live"]=read(e)
-            result["preview"]=s["target"] if s.get("active") else plan(result["live"],limits(e))
+            if result["enabled"]:
+                result["preview"]=s["target"] if s.get("active") else plan(result["live"],limits(e))
         except Exception as err:
             result["warning"]=str(err) if type(err) is ValueError else type(err).__name__
         return result

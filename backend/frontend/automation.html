@@ -4,11 +4,11 @@
 *{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#192034;font:15px/1.5 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:30px 16px}a{color:#6032b0;display:inline-block;padding:11px 0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:12px 0}h2{font-size:19px;margin:0;overflow-wrap:anywhere}section{border:1px solid #dfe3eb;border-radius:16px;background:white;padding:clamp(14px,3vw,28px);margin-top:20px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}p,small{color:#596174}strong{color:#175e4b}button{border:1px solid #cacdd9;border-radius:9px;background:white;color:#392564;min-height:44px;padding:0 16px;cursor:pointer}button:hover{background:#f2ecff}button:active{transform:translateY(1px)}.bar{display:grid;grid-template-columns:1fr 3fr;font-weight:600;text-align:center;background:#eaeef6;border-radius:8px;overflow:hidden;margin-top:18px}.bar div{padding:10px 0}.bar div:first-child{background:#513397;color:white}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}th,td{text-align:right;border-bottom:1px solid #edf0f5;padding:11px 4px}th:first-child,td:first-child{text-align:left;overflow-wrap:anywhere}th{color:#586071;font-size:13px}#err{color:#a63a15}summary{cursor:pointer;padding:14px 0} @media(max-width:520px){table,.bar{font-size:13px}th{font-size:12px}section{padding:12px}}
 </style><main><a href="/">← WB Dashboard</a>
 <header><h1>Автоматизация рекламы</h1><button id="refresh">Обновить</button></header>
-<small id="stamp">Москва · ежедневно</small>
+<small id="stamp">Москва</small>
 <section><header><h2>055_PVS12_brown_O</h2><strong id="status" role="status">Проверяю WB…</strong></header>
 <a href="https://cmp.wildberries.ru/campaigns/edit/42353899">048_PVS_brown_O · № 42353899 ↗</a>
-<div class="bar"><div>00–06<br>−50%</div><div>06–24 МСК<br>Дневные ставки</div></div>
-<p>В полночь сохраняем ставки и снижаем их вдвое до разрешённого минимума WB. В 06:00 возвращаем исходные значения. Ручные изменения с отличающейся ставкой сохраняем.</p>
+<div id="schedule" hidden><div class="bar"><div>00–06<br>−50%</div><div>06–24 МСК<br>Дневные ставки</div></div>
+<p>В полночь сохраняем ставки и снижаем их вдвое до разрешённого минимума WB. В 06:00 возвращаем исходные значения. Ручные изменения с отличающейся ставкой сохраняем.</p></div>
 <div id="err" role="alert"></div>
 <table><thead><tr><th>Ставки, ₽ CPM</th><th>День</th><th>Ночь</th><th>Сейчас</th></tr></thead><tbody id="zones"></tbody></table>
 <details><summary id="count">Поисковые кластеры</summary><table><thead><tr><th>Ключ</th><th>День</th><th>Ночь</th><th>Сейчас</th></tr></thead><tbody id="queries"></tbody></table></details></section>
@@ -39,7 +39,8 @@ try{
 const r=await fetch('/api/ad-automation',{cache:'no-store'});if(!r.ok)throw Error();
 const d=await r.json(),s=d.state,l=d.live||{},base=s.active?s.base:l,night=d.preview||{};
 el('stamp').textContent='Обновлено '+d.at+' МСК · Ночные ставки';
-el('status').textContent=s.error||d.warning?'Нужна проверка':s.active?s.phase:'По расписанию';
+el('schedule').hidden=!d.enabled;
+el('status').textContent=!d.enabled?'Ночное правило отключено':s.error||d.warning?'Нужна проверка':s.active?s.phase:'По расписанию';
 el('err').textContent=[s.error,d.warning,s.active&&s.manual?.length?'Пропущены ручные изменения · '+s.manual.length:''].filter(Boolean).join(' · ');
 for(const id of ['events','queries','zones'])el(id).replaceChildren();
 for(const k of new Set([...Object.keys(base),...Object.keys(l)])){
