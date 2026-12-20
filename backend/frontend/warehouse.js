@@ -1,5 +1,5 @@
 function inventoryRows(db, own, inbound, period, growth, target) {
-  const dates=db.dates.slice(0,period), complete=dates.every(d=>db.days.includes(d));
+  const complete=db.orders?.end===db.dates[0], orders=db.orders?.items||{};
   const models=new Map(), cards=new Map(), items=inbound.items;
   function card(vc){
     if(cards.has(vc))return cards.get(vc);
@@ -12,10 +12,10 @@ function inventoryRows(db, own, inbound, period, growth, target) {
     group.cards.push(row);cards.set(vc,row);return row;
   }
   for(const vc of new Set([...Object.keys(own.by_vendor||{}),...Object.keys(db.kits)]))card(vc);
-  for(const nm of new Set([...Object.keys(db.products),...Object.keys(items)])){
-    const p=db.products[nm]||{}, flow=items[nm]||{}, c=card(p.vendor||flow.vendor||'WB '+nm), g=c.group;
+  for(const nm of new Set([...Object.keys(db.products),...Object.keys(items),...Object.keys(orders)])){
+    const p=db.products[nm]||{}, flow=items[nm]||{}, c=card(p.vendor||flow.vendor||orders[nm]?.[1]||'WB '+nm), g=c.group;
     c.nms.push(nm);
-    const count=dates.reduce((s,d)=>s+Number(p.daily?.[d]||0),0);
+    const count=Number(orders[nm]?.[0]||0);
     c.orders+=count;g.orders+=count;
     for(const [w,n] of Object.entries(p.wh||{})){
       g.wh.set(w,(g.wh.get(w)||0)+n);c.wb+=n;g.wb+=n;
@@ -48,7 +48,7 @@ const warehouse=(()=>{
     return d;
   }
   async function open(id,refresh=false){
-    if(tab!==id){mode='all';query=''}
+    if(tab!==id){if(tab)root().replaceChildren();mode='all';query=''}
     tab=id;
     if(refresh||!db||Date.now()-db.loaded>300000){
       root().innerHTML='<div class="empty">Сверяю остатки, заказы и поставки WB…</div>';
@@ -60,7 +60,22 @@ const warehouse=(()=>{
         OWN_WH=own;OWN_WH_BY_VENDOR=own.by_vendor||{};OWN_WH_LOADED=true;
       }catch(e){root().innerHTML='<div class="empty">Нет полного среза. '+esc(e.message)+' <button onclick="warehouse.reload()">Повторить</button></div>';return}
     }
+    if(!db.orders||db.period!==period) return loadOrders();
     layout();
+  }
+  let generation=0;
+  async function loadOrders(){
+    const seq=++generation, requested=period;
+    root().innerHTML='<div class="empty">Сверяю заказы с воронкой WB за '+period+' дн.…</div>';
+    try{
+      const data=await api('warehouse-orders?period='+requested);
+      if(seq!==generation)return;
+      if(data.end!==db.dates[0]){db=null;return open(tab,true)}
+      db.orders=data;db.period=requested;
+      layout();
+    }catch(err){
+      if(seq===generation) root().innerHTML='<div class="empty">'+esc(err.message)+' <button onclick="warehouse.reload()">Повторить</button></div>';
+    }
   }
   const opts=(arr,v,suffix='')=>arr.map(([k,label])=>'<option value="'+esc(k)+'" '+(k===v?'selected':'')+'>'+esc(label+suffix)+'</option>').join('');
   function layout(){
@@ -75,7 +90,7 @@ const warehouse=(()=>{
       <div id="ivnote"></div><div class="iv-grid" id="ivgrid"></div><dialog id="ivedit"></dialog>`;
     el('ivq').oninput=e=>{query=e.target.value;draw()};
     el('ivmode').onchange=e=>{mode=e.target.value;draw()};
-    el('ivperiod').onchange=e=>{period=+e.target.value;draw()};
+    el('ivperiod').onchange=e=>{period=+e.target.value;loadOrders()};
     if(!kits){
       el('ivgrowth').onchange=e=>{growth=+e.target.value;draw()};
       el('ivtarget').onchange=e=>{target=+e.target.value;draw()};
@@ -94,7 +109,7 @@ const warehouse=(()=>{
     const warnings=[!rows.complete&&'Неполная история заказов. Прогноз отключён',flow.stale&&'Поставки из кэша',!own.fresh&&!kits&&'Проверь свой склад перед закупкой',flow.review?.length&&!kits?'Вне расчёта старых поставок: '+flow.review.length:''].filter(Boolean);
     el('ivnote').innerHTML=`<b>${kits?'Артикулов':'Моделей'} ${list.length} · Заказано ${num(sum('orders'))} · На WB ${num(sum('wb'))}</b>
       <span>${db.dates[period-1]} — ${db.dates[0]} · Остатки WB ${stamp(db.updated)} · Поставки ${stamp(flow.ts*1000)} МСК · Свой склад ${esc(own.as_of||'без даты')}</span>
-      <div>Только WB, без Ozon. ${kits?'Основная модель расходуется по 1 шт. на заказ. Цены комплектующих вводятся вручную.':'Дни — по доступному остатку и с учётом пути. Отгрузка учитывает также план на 7 дней. Закупка указана до учёта заказов у поставщика.'}
+      <div>Заказы из воронки WB, без Ozon. ${kits?'Основная модель расходуется по 1 шт. на заказ. Цены комплектующих вводятся вручную.':'Дни — по доступному остатку и с учётом пути. Отгрузка учитывает также план на 7 дней. Закупка указана до учёта заказов у поставщика.'}
       <strong>${warnings.join(' · ')}</strong></div>`;
     const headers=kits?['Артикул','Основная модель','Доп. детали','Заказы','На WB','Себест., ₽','Состав']:
       ['Артикул / модель','Заказы','В день','Свой склад','На WB','В пути','Ворота','С поставками','Дней сейчас','С путём, дн.','Отгрузить','Докупить'];

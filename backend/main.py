@@ -10894,7 +10894,7 @@ def build_nm_to_vendor_map() -> dict:
     return m
 
 from warehouse_api import register as register_warehouse
-register_warehouse(app, SUPABASE_URL, sb_headers, _msk_now, build_nm_to_vendor_map)
+register_warehouse(app, SUPABASE_URL, sb_headers, _msk_now, build_nm_to_vendor_map, _funnel_products_range)
 
 def _parse_header_date(v):
     """Парсит дату из заголовка колонки (datetime / '2026-03-30' / '30.03.2026')."""

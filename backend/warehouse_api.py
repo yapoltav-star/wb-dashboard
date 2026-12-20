@@ -1,5 +1,5 @@
 """Read-only WB ledger and versioned, shared bill of materials."""
-import json
+import json, threading, time
 from datetime import timedelta, datetime, timezone
 import httpx
 from fastapi import HTTPException
@@ -7,7 +7,7 @@ from fastapi import HTTPException
 KEY = 'warehouse_kits_v1'
 
 
-def register(app, url, headers, clock, vendor_map):
+def register(app, url, headers, clock, vendor_map, funnel):
     base = f'{url}/rest/v1/'
 
     def pages(client, table, **params):
@@ -21,21 +21,39 @@ def register(app, url, headers, clock, vendor_map):
                 return
             offset += len(batch)
 
+    cache = {}
+    lock = threading.Lock()
+
+    @app.get('/api/warehouse-orders')
+    def orders(period: int = 7):
+        if period not in (7,14,21,28):
+            raise HTTPException(422,'Проверь период')
+        end = clock().date() - timedelta(days=1)
+        start = end - timedelta(days=period-1)
+        with lock:
+            cached = cache.get(period)
+            if cached and cached[1]['end']==end.isoformat() and time.time()-cached[0]<1800:
+                return cached[1]
+            for attempt in range(3):
+                try:
+                    data = funnel(start.isoformat(),end.isoformat())
+                    if not data:
+                        raise RuntimeError('Empty funnel')
+                    break
+                except Exception as exc:
+                    if attempt==2 or '429' not in str(exc):
+                        raise HTTPException(503,'Воронка WB недоступна. Повтори через минуту') from exc
+                    time.sleep(21)
+            result = dict(end=end.isoformat(),items={str(n):[p['orders'],p['vendor_code']] for n,p in data.items() if p['orders']})
+            cache[period]=(time.time(), result)
+            return result
+
     @app.get('/api/warehouse-ledger')
     def ledger():
         end = clock().date() - timedelta(days=1)
-        start = end - timedelta(days=27)
         products = {}
-        days = set()
         updated = ''
         with httpx.Client(headers=headers(), timeout=25) as client:
-            for row in pages(client, 'article_daily_stats', select='nm_id,dt,orders',
-                             dt='gte.'+start.isoformat(), order='dt,nm_id'):
-                if not row['nm_id'] or row['dt'] > end.isoformat():
-                    continue
-                days.add(row['dt'])
-                product = products.setdefault(row['nm_id'], {})
-                product.setdefault('daily', {})[row['dt']] = row['orders'] or 0
             for row in pages(client, 'stock_warehouses', select='nm_id,warehouse_name,quantity,updated_at',
                              order='nm_id,warehouse_name'):
                 if not row['nm_id']:
@@ -51,7 +69,7 @@ def register(app, url, headers, clock, vendor_map):
         for nm, p in products.items():
             p['vendor'] = mapping.get(int(nm))
         return dict(products=products, dates=[(end-timedelta(days=i)).isoformat() for i in range(28)],
-                    days=sorted(days), updated=updated, version=config.get('updated_at'),
+                    updated=updated, version=config.get('updated_at'),
                     kits=json.loads(config.get('value') or '{}'))
 
     @app.post('/api/warehouse-kit')
