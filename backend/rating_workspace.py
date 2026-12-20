@@ -38,7 +38,7 @@ def register_rating_workspace(app, deps):
             counts, start, end = fetch_rating_year(api, now)
             mapping = {str(n):a for n,a in api['build_nm_to_vendor_map']().items()}
             for card in (api['get_setting_json']('rating_workspace_wb_cards', []) or []):
-                mapping.setdefault(str(card['nm_id']), card['article'])
+                mapping[str(card['nm_id'])] = card['article']
             for nm, row in counts.items():
                 mapping.setdefault(nm, row['article'])
             by_nm = {}
@@ -174,3 +174,32 @@ def register_rating_workspace(app, deps):
             cache['data']['groups'] = groups
             cache['group_revision'] += 1
         return {'groups': groups}
+
+    sales_cache = {}
+    sales_lock = threading.Lock()
+
+    @app.get('/api/group-sales')
+    def group_sales(days: int = 7, refresh: bool = False):
+        from rating_groups import build_groups, sales_snapshot
+        if days not in (1, 3, 7, 14):
+            raise HTTPException(400, 'Неизвестный период')
+        api = deps()
+        today = api['_msk_now']().date()
+        start = today-timedelta(days=days)
+        end = today-timedelta(days=1)
+        past = dict(start=str(start-timedelta(days=days)),end=str(start-timedelta(days=1)))
+        cards = api['get_setting_json']('rating_workspace_wb_cards', []) or []
+        groups = build_groups(cards, {})
+        if not groups:
+            raise HTTPException(409, 'Обновите составы в разделе «Рейтинг»')
+        with sales_lock:
+            entry = sales_cache.get(days)
+            if refresh or not entry or entry['end'] != str(end) or time.time()-entry['ts']>900:
+                try:
+                    rows = sales_snapshot(api,str(start),str(end),past)
+                except Exception as error:
+                    api['logger'].warning('Group sales: %s',type(error).__name__)
+                    raise HTTPException(502,'Воронка WB недоступна. Повторите обновление позже.')
+                entry = dict(rows=rows, start=str(start), end=str(end), past=past, ts=time.time())
+                sales_cache[days] = entry
+        return dict(**entry,groups=groups,articles={c['nm_id']:c['article'] for c in cards})

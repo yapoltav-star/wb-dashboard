@@ -29,9 +29,14 @@ class RatingGroupsTests(unittest.TestCase):
     def test_second_page_failure_is_not_partial_success(self,_):
         api,client=self.api([{'cards':[self.card(n) for n in range(1,101)],'cursor':{'updatedAt':'date','nmID':100}}])
         with self.assertRaises(StopIteration):fetch_cards(api)
-    def test_membership_uses_imt_and_preserves_only_exact_names(self):
+    def test_membership_uses_imt_and_model_counts(self):
         cards=[{'nm_id':str(n),'imt_id':str(imt),'article':art,'subject':'Часы'} for n,imt,art in [(1,9,'052_gold'),(2,9,'080_service'),(3,10,'052_grey'),(4,10,'054_black'),(5,11,'051_gold')]]
         groups=build_groups(cards,{'Старая':['1','2'],'Устаревшая':['3','5']})
-        self.assertEqual(groups,{'Старая':['1','2'],'052 + 054 · WB 10':['3','4']})
+        self.assertEqual(groups,{'052':['1','2'],'052 (054)':['3','4']})
+
+    def test_leading_model_skips_duplicates_and_blanks(self):
+        names=['040_gold','042_gold','042_grey','040_бланк','040_дубль']
+        cards=[dict(nm_id=str(i+1),imt_id='42',article=name) for i,name in enumerate(names)]
+        self.assertEqual(build_groups(cards,{}),{'042 (040)':['1','2','3','4','5']})
 
 if __name__=='__main__':unittest.main()

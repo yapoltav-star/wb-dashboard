@@ -55,3 +55,5 @@ ad_quality.py — проверка CPC полок, ДРР по всем зака
 warehouse_api.py — срез WB за 28 завершённых дней и хранение составов warehouse_kits_v1 в settings.
 
 mk_stock.py — импорт файла mKeeper по отдельному ключу MK_UPLOAD_KEY, чтение истории из settings по дате МСК. Вручную не суммировать эти данные с WB.
+
+rating_groups.py и rating_workspace.py — составы по imtID, рейтинги и /api/group-sales. Для продаж используется последний снимок WB без ручных сценариев. Сравнение полных периодов по Москве.

@@ -50,9 +50,47 @@ def build_groups(cards, previous):
         if len(members) < 2:
             continue
         ids = sorted({c['nm_id'] for c in members}, key=int)
-        exact = next((name for name, old in previous.items() if set(map(str,old)) == set(ids)), None)
-        models = sorted({m.group(1) for c in members if (m := re.match(r'^(0[1-7]\d)(?:_|\b)',c['article']))})
-        label = ' + '.join(models) if models else members[0]['subject']
-        name = exact if exact and exact not in groups else f'{label[:80]} · WB {imt}'
+        counts = {}
+        for card in members:
+            article = card['article'].strip()
+            match = re.match(r'^(0[1-7]\d)(?:_|\b)', article)
+            if match and not re.search('бланк|дубль|blank', article, re.I):
+                code = match[1]
+                counts[code] = counts.get(code, 0) + 1
+        models = sorted(counts, key=lambda x: (-counts[x], x))
+        if models:
+            name = models[0] + (' (' + ', '.join(models[1:]) + ')' if len(models)>1 else '')
+        else:
+            name = {'123762990':'Зарядки и ремешки','831717673':'Зарядки и комплекты',
+                    '4017301275':'Ремешки · леопард','3121131694':'Ремешки 45 мм',
+                    '878769372':'100 · Подарочные боксы'}.get(imt, members[0]['subject'])
+        if name in groups:
+            name += ' · ' + imt
         groups[name] = ids
-    return groups
+    return dict(sorted(groups.items()))
+
+
+def sales_snapshot(api, start, end, past):
+    """Orders from the funnel, one row per nm. Never sum attributed conversions here."""
+    rows = {}
+    for offset in range(0, 20000, 1000):
+        response = api['httpx'].post(api['WB_ANALYTICS_URL']+'/api/analytics/v3/sales-funnel/products',
+            headers=api['wb_headers'](), timeout=40, json={
+                'selectedPeriod':{'start':start,'end':end}, 'pastPeriod':past,
+                'limit':1000, 'offset':offset})
+        response.raise_for_status()
+        batch = response.json()['data']['products']
+        for item in batch:
+            p, stats = item['product'], item['statistic']
+            nm = str(p['nmId'])
+            cur, prev = stats['selected'], stats.get('past') or {}
+            if nm in rows or cur['period'] != {'start':start,'end':end}:
+                raise ValueError('Неполная воронка')
+            rows[nm] = dict(orders=cur['orderCount'], amount=cur['orderSum'], carts=cur['cartCount'],
+                            previous=prev.get('orderCount') if prev.get('period')==past else None,
+                            stock=(p.get('stocks') or {}).get('wb'), rating=p.get('feedbackRating'))
+        if len(batch)<1000 and rows:
+            return rows
+        if not batch:
+            break
+    raise ValueError('Пустая или неполная воронка')
