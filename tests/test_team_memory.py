@@ -53,3 +53,25 @@ class Pilot(unittest.TestCase):
         self.assertNotIn('xyz',call('team_memory').text)
         self.api(self.a,'revoke')
         self.assertEqual(call('team_memory').status_code,401)
+
+    def test_summary_lifecycle(self):
+        token=self.api(self.a,'agent').json()['secret']
+        def save(**fields):
+            args=dict(title='Поставка',kind='Решение',sku='048 Black',body='Оставили без изменений',source='WB · 21.12')
+            args.update(fields)
+            r=self.a.post('/team/mcp',headers={'Authorization':'Bearer '+token},
+                json=dict(jsonrpc='2.0',id=4,method='tools/call',params=dict(name='suggest_note',arguments=args)))
+            return r.json()['result']
+        import json
+        for bad in ['Почта team@example.org','Пароль: 12345','+7 (900) 000-00-00','x'*43]:
+            self.assertTrue(save(body=bad)['isError'])
+        self.assertTrue(save(publish=True)['isError'])
+        self.assertFalse(self.s['entries'])
+        first=json.loads(save()['content'][0]['text'])
+        self.assertEqual(first['status'],'draft')
+        self.assertEqual(self.api(self.b,'list').json()['entries'],[])
+        self.assertTrue(json.loads(save(title='Другой заголовок')['content'][0]['text'])['duplicate'])
+        self.assertEqual(len(self.s['entries']),1)
+        self.api(self.a,'archive',id=first['id'])
+        self.assertEqual(json.loads(save()['content'][0]['text'])['status'],'archived')
+        self.assertFalse(json.loads(save(body='Срок уточнён')['content'][0]['text'])['duplicate'])

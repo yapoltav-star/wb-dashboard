@@ -41,12 +41,12 @@ dialog{max-width:min(94vw,540px);width:100%;margin:auto}dialog::backdrop{backgro
 <dialog id="secret"><h2 id="label"></h2><p id="hint"></p><code id="value"></code><br><div class="bar"><button id="copy">Скопировать</button><button onclick="el('secret').close()">Закрыть</button></div></dialog>
 <script>
 const el=id=>document.getElementById(id), esc=t=>String(t??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
-let model,tab='memory',owner=false;
+let model,tab=location.hash==='#drafts'?'draft':'memory',owner=false;
 const stamp=t=>new Date(t).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК';
 const names={owner:'Ярослав',dilya:'Диля'};
 async function api(op,args={}){
  const r=await fetch('/team/api',{method:'POST',headers:{'Content-Type':'application/json','X-PVS':'team'},body:JSON.stringify({op,...args})});
- if(r.status===401){el('work').hidden=el('exit').hidden=true;el('who').textContent='';el('login').hidden=false;model=null;tab='memory';if(op==='list')return null}
+ if(r.status===401){el('work').hidden=el('exit').hidden=true;el('who').textContent='';el('login').hidden=false;model=null;tab=location.hash==='#drafts'?'draft':'memory';if(op==='list')return null}
  const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||'Не удалось загрузить данные. Попробуй ещё раз.');
  return d;
 }
@@ -67,16 +67,16 @@ function draw(){
  el('tabs').innerHTML=Object.entries(tabs).map(([k,t])=>'<button aria-pressed="'+(k===tab)+'" data-tab="'+k+'">'+t+'</button>').join('');
  const feed=el('feed');el('filters').hidden=!['memory','draft'].includes(tab);
  if(tab==='people')feed.innerHTML='<article><h2>Диля · '+esc(model.dilya)+'</h2><p>Читает опубликованные материалы, предлагает черновики. Её агент видит также заказы, остатки и ставки WB. Прав на изменение рекламы нет.</p><div class="bar">'+btn('invite','Выдать код на сутки')+btn('revoke','Отключить доступ')+'</div></article>';
- else if(tab==='agent')feed.innerHTML='<article><h2>Личный доступ MCP</h2><p>Агент может читать общую память, проверять данные WB и предлагать черновики. Переписка автоматически не передаётся.</p><small>'+(model.agent>Date.now()/1000?'Ключ действует до '+stamp(model.agent*1000):'Нет действующего ключа')+'</small><p>1. Выпусти ключ и сохрани его в защищённом поле токена своего клиента. Не вставляй ключ в чат.</p><div class="bar">'+btn('agent','Выпустить ключ')+btn('disconnect','Отключить ключ')+'</div><p>2. Добавь сервер Streamable HTTP с авторизацией Bearer.</p><code>https://www.wbdashboard.ru/team/mcp</code><p>Для Codex CLI задай PVS_TEAM_TOKEN в окружении и выполни</p><code>codex mcp add pvs-team --url https://www.wbdashboard.ru/team/mcp --bearer-token-env-var PVS_TEAM_TOKEN</code><p>3. После перезапуска попроси агента найти в team_memory решение по 048 Black и сверить его через search_bids.</p></article>';
+ else if(tab==='agent')feed.innerHTML='<article><h2>Личный доступ MCP</h2><p>Агент может читать общую память, проверять данные WB и предлагать черновики. Из проекта PVS поступают краткие итоги работы. Их видит команда только после публикации владельцем.</p><small>'+(model.agent>Date.now()/1000?'Ключ действует до '+stamp(model.agent*1000):'Нет действующего ключа')+'</small><p>1. Выпусти ключ и сохрани его в защищённом поле токена своего клиента. Не вставляй ключ в чат.</p><div class="bar">'+btn('agent','Выпустить ключ')+btn('disconnect','Отключить ключ')+'</div><p>2. Добавь сервер Streamable HTTP с авторизацией Bearer.</p><code>https://www.wbdashboard.ru/team/mcp</code><p>Для Codex CLI задай PVS_TEAM_TOKEN в окружении и выполни</p><code>codex mcp add pvs-team --url https://www.wbdashboard.ru/team/mcp --bearer-token-env-var PVS_TEAM_TOKEN</code><p>3. После перезапуска попроси агента найти в team_memory решение по 048 Black и сверить его через search_bids.</p></article>';
  else if(tab==='history')feed.innerHTML=model.audit.map(a=>'<article><small>'+stamp(a.at)+' · '+names[a.who]+'</small><div>'+esc(a.action)+'</div></article>').join('')||'Событий пока нет';
  else{
  const norm=x=>x.toLowerCase().replace(/[^а-яёa-z0-9]/g,'');
  const list=model.entries.filter(e=>e.status===(tab==='draft'?'draft':'published')&&(!el('kind').value||el('kind').value===e.kind)&&norm([e.sku,e.title,e.body,e.source].join(' ')).includes(norm(el('query').value)));
- feed.innerHTML=list.map(e=>'<article><small><span class="tag">'+esc(e.kind)+'</span>'+esc(e.sku)+' · '+stamp(e.at)+'</small><h2>'+esc(e.title)+'</h2><p>'+esc(e.body)+'</p><footer><span class="grow">'+(e.seed?'PVS · перенесено':names[e.author]+(e.agent?' · ИИ':''))+' · '+esc(e.source)+'</span>'+(owner?((e.status==='draft'?btn('approve','Опубликовать',e.id):'')+btn('archive','В архив',e.id)):'')+'</footer></article>').join('')||'<article>Нет записей по этому фильтру</article>';
+ feed.innerHTML=list.map(e=>'<article><small><span class="tag">'+esc(e.kind)+'</span>'+esc(e.sku)+' · '+stamp(e.at)+'</small><h2>'+esc(e.title)+'</h2><p>'+esc(e.body)+'</p><footer><span class="grow">'+(e.seed?'PVS · перенесено':names[e.author]+(e.agent?' · ИИ':''))+' · '+esc(e.source)+'</span>'+(owner?((e.status==='draft'?btn('approve','Опубликовать для команды',e.id):'')+btn('archive','В архив',e.id)):'')+'</footer></article>').join('')||'<article>Нет записей по этому фильтру</article>';
  }
 }
 el('login').onsubmit=e=>{e.preventDefault();run(async()=>{await api('login',{code:el('login').elements.code.value.trim()});el('login').reset();await load()})};
-el('tabs').onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;el('query').value=el('kind').value='';draw()}};
+el('tabs').onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;history.replaceState(null,'',tab==='draft'?'#drafts':'/team');el('query').value=el('kind').value='';draw()}};
 el('create').onclick=()=>el('editor').showModal();
 el('query').oninput=el('kind').onchange=draw;
 el('refresh').onclick=()=>run(load);
@@ -88,7 +88,7 @@ el('note').onsubmit=e=>{e.preventDefault();const publish=e.submitter?.value==='y
 el('feed').onclick=e=>run(async()=>{
  const {op,id}=e.target.dataset;if(!op)return;
  const prompts={agent:'Новый ключ заменит старый. Продолжить?',invite:'Выдать Диле новый одноразовый код?',approve:'Открыть запись команде и агентам?',archive:'Убрать запись из общей памяти?',revoke:'Закрыть Диле и её агенту доступ к разделу?',disconnect:'Отключить свой ключ MCP?'};
- if(!confirm(prompts[op]))return;
+ if(op!=='approve'&&!confirm(prompts[op]))return;
  const d=await api(op,{id});if(d.secret){el('label').textContent=op==='invite'?'Код для Дили':'Личный ключ MCP';el('hint').textContent=op==='invite'?'Передай лично вместе с адресом https://www.wbdashboard.ru/team. Действует сутки до первого входа.':'Действует 60 дней. Показывается только один раз.';el('value').textContent=d.secret;el('copy').textContent='Скопировать';el('secret').showModal()}
  await load()
 });
