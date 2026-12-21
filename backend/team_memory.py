@@ -178,5 +178,5 @@ def register_team(app,api,sales,advice):
         token=auth[7:] if auth.startswith('Bearer ') else ''
         if not token:
             raise HTTPException(401,headers={'WWW-Authenticate':'Bearer'})
-        result=rpc(data,lambda fn:store(api,lambda state:fn(state,identity(state,token,'agent'))),sales,advice)
+        result=rpc(data,lambda fn:store(api,lambda state:fn(state,identity(state,token,'agent'))),sales,advice,api)
         return Response(status_code=202) if result is None else JSONResponse(result,headers=HEADERS)
