@@ -4,6 +4,21 @@ function groupRating(values){
   const min=Math.min(...valid),max=Math.max(...valid);
   return {value:valid.length?fmt(min)+(min===max?'':'–'+fmt(max)):'—',count:valid.length};
 }
+function rwLeaders(items){
+  return items.filter(p=>p && p.thumb && !/бланк|blank/i.test(p.article)
+    && /^https:\/\/(?:[a-z0-9-]+\.)*(?:wbbasket\.ru|wb\.ru|wildberries\.ru|wbcontent\.net)\//i.test(p.thumb))
+    .sort((a,b)=>(b.orders7||0)-(a.orders7||0) || Number(!!b.wb_rating)-Number(!!a.wb_rating)
+      || (b.report?.total||0)-(a.report?.total||0) || Number(a.nm_id)-Number(b.nm_id))
+    .slice(0,5);
+}
+function rwPhotos(items){
+  const leaders=rwLeaders(items);
+  if(!leaders.length)return '';
+  return '<span class="rw-photos">'+leaders.map((p,i)=>{
+    const label=rwEsc(p.article)+(p.orders7==null?'':' · заказов за 7 дней: '+Number(p.orders7));
+    return '<img src="'+rwEsc(p.thumb)+'" alt="" title="'+label+'" style="z-index:'+(5-i)+'" decoding="async" onerror="this.remove()">';
+  }).join('')+'</span>';
+}
 function rwOverview(){
   const grid=document.getElementById('rwGrid'), select=document.getElementById('rwGroup');
   const products=new Map(RW.products.map(p=>[String(p.nm_id),p]));
@@ -14,7 +29,7 @@ function rwOverview(){
     const ids=RW.groups[name], items=ids.map(id=>products.get(String(id)));
     if(q&&![name,...ids,...items.map(p=>p?.article)].some(x=>String(x||'').toLowerCase().includes(q)))return '';
     const r=groupRating(items.map(p=>p?.wb_rating));
-    return '<button type="button" aria-controls="rwDetail" data-idx="'+i+'" aria-pressed="'+(select.value===name)+'" onclick="rwOpen('+i+')"><strong>'+rwEsc(name)+'</strong><b>'+(r.count?'<span>★</span> ':'')+r.value+'</b><small>Карточек '+ids.length+' · '+(r.count?'рейтинг есть у '+r.count:'нет рейтинга WB')+'</small></button>';
+    return '<button type="button" aria-controls="rwDetail" data-idx="'+i+'" aria-pressed="'+(select.value===name)+'" onclick="rwOpen('+i+')">' +rwPhotos(items)+'<strong>'+rwEsc(name)+'</strong><b>'+(r.count?'<span>★</span> ':'')+r.value+'</b><small>Карточек '+ids.length+' · '+(r.count?'рейтинг есть у '+r.count:'нет рейтинга WB')+'</small></button>';
   }).join('') || '<p class="gs-note">Склейки не найдены</p>';
   if(focus!=null)grid.querySelector('[data-idx="'+focus+'"]')?.focus({preventScroll:true});
   document.getElementById('rwTitle').textContent=select.value||'Новый состав';

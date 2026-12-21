@@ -42,6 +42,7 @@ def register_rating_workspace(app, deps):
             mapping = {str(n):a for n,a in api['build_nm_to_vendor_map']().items()}
             from rating_groups import fetch_cards, build_groups
             cards = fetch_cards(api) if scheduler else []
+            thumbs = {c['nm_id']:c.get('thumb') for c in cards}
             for card in cards:
                 mapping[str(card['nm_id'])] = card['article']
             for nm, row in counts.items():
@@ -60,7 +61,7 @@ def register_rating_workspace(app, deps):
                     time.sleep(21)
                 for attempt in range(3):
                     batch = api['fetch_own_stats_v3'](ids[offset:offset+500],
-                        (now-timedelta(days=1)).strftime('%Y-%m-%d'), now.strftime('%Y-%m-%d'))
+                        (now-timedelta(days=7)).date().isoformat(), (now-timedelta(days=1)).date().isoformat())
                     if batch or not scheduler:
                         break
                     if attempt < 2:
@@ -70,6 +71,8 @@ def register_rating_workspace(app, deps):
                 official.update(batch)
             for nm, item in by_nm.items():
                 # fetch_own_stats_v3 can fall back to old imported ratings; do not use that field.
+                item['thumb'] = thumbs.get(nm)
+                item['orders7'] = official.get(nm, {}).get('orders')
                 rating = official.get(nm, {}).get('api_feedback_rating')
                 item['wb_rating'] = rating if isinstance(rating, (int, float)) and 1 <= rating <= 5 else None
             saved = api['get_setting_json']('rating_workspace_groups', None)
@@ -120,7 +123,7 @@ def register_rating_workspace(app, deps):
         def restore():
             api = deps()
             saved = api['get_setting_json'](KEY,{}).get('data')
-            if saved and saved.get('advisor',{}).get('analytics'):
+            if saved and saved.get('advisor',{}).get('analytics') and any('thumb' in p for p in saved['products']):
                 with report_lock:
                     if not report_state['loaded']:
                         report_state.update(loaded=True,items=api['get_setting_json']('rating_workspace_reports',{}))

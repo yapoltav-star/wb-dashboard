@@ -24,6 +24,10 @@ def fetch_cards(api):
                 raise ValueError('В ответе WB отсутствует идентификатор склейки')
             value = {'nm_id': nm, 'imt_id': imt, 'article': str(card.get('vendorCode') or nm),
                      'subject': card.get('subjectName') or 'Товары'}
+            photos = card.get('photos') or []
+            first = photos[0] if isinstance(photos, list) and photos else {}
+            if isinstance(first, dict):
+                value['thumb'] = first.get('tm') or first.get('square') or first.get('c246x328') or first.get('big')
             if nm in cards and cards[nm] != value:
                 raise ValueError('Карточки изменились во время сверки. Повторите обновление')
             cards[nm] = value

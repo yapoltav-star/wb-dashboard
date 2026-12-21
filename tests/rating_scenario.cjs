@@ -53,3 +53,8 @@ assert.equal(top.picks[0].cpo,100);assert.equal(top.picks[0].weighted/top.picks[
 assert.equal(g2.words[0].picks[0].m.name,'055');
 assert.equal(g1.words[1].picks.length,0);
 console.log('Keywords: grouping, attribution, stock, sample, positions and spend OK');
+const cardsForPreview=[2,4,0,9,8,7,5].map(x=>({article:'Часы '+x,orders7:x,thumb:'https://basket-32.wbbasket.ru/tm/'+x+'.webp'}));
+cardsForPreview.push({...cardsForPreview[0],article:'086_бланк',orders7:99},{article:'Без фото',orders7:120});
+assert.deepEqual(Array.from(context.rwLeaders(cardsForPreview),p=>p.orders7),[9,8,7,5,4]);
+assert.equal(context.rwPhotos([]),'');
+assert.equal((context.rwPhotos(cardsForPreview).match(/<img /g)||[]).length,5);
