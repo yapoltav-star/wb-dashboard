@@ -1206,7 +1206,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <div class="page" id="page-rating-workspace">
   <div class="toolbar" style="flex-wrap:wrap">
     <h2 style="font-size:20px;margin:0">Рейтинг товаров</h2>
-    <select id="rwSource" aria-label="Источник оценок" onchange="loadRatingWorkspace()"><option value="api">WB API · 365 дней</option><option value="excel">Отчёты Excel</option></select>
+    <select id="rwSource" aria-label="Источник оценок" onchange="loadRatingWorkspace()"><option value="api">Оценка товара WB · 365 дней</option><option value="raw">Отзывы с архивом · по сегодня</option><option value="excel">Отчёты Excel</option></select>
     <button class="action-btn primary" id="rwUploadButton" hidden onclick="document.getElementById('rwReportFile').click()">Загрузить отчёт WB</button>
     <input type="file" id="rwReportFile" accept=".xlsx" hidden onchange="rwUploadReport(this)">
     <button class="action-btn" id="rwSyncWBGroups" onclick="rwSyncWBGroups()" title="Обновить составы на сайте по текущим склейкам WB. Карточки WB не изменяются.">Сверить склейки с WB</button>
@@ -1244,7 +1244,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
   </div>
   <div class="cards" id="rwCards"></div>
   <div id="rwTable"></div>
-  <div class="section-sub" style="margin-bottom:16px;line-height:1.6">Среднее и прогноз рассчитаны без весов WB. В режиме API учитываются оценки из доступных отзывов за 365 дней, включая архив. Исключения WB в этой разбивке неизвестны.</div>
+  <div class="section-sub" style="margin-bottom:16px;line-height:1.6">Среднее и прогноз рассчитаны без весов WB. «Оценка товара» показывает изменения за 365 завершённых дней с корректировками WB. Отзывы с архивом включают сегодня и могут содержать исключённые оценки. Ручной состав действует до следующей сверки с WB.</div>
   <div id="rwReportInfo" class="section-sub" style="margin-bottom:16px;line-height:1.6"></div>
   <div style="background:var(--wb-surface);border:1px solid var(--wb-border);padding:20px;border-radius:12px;margin-bottom:20px">
     <h3 style="margin:0 0 16px">Сценарий по оценкам</h3>
@@ -2264,7 +2264,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 </div>
 
 <script defer src="/static/warehouse.js?v=mk1"></script>
-<script src="/static/rating-workspace.js?v=advisor-20261221a"></script>
+<script src="/static/rating-workspace.js?v=advisor-20261221b"></script>
 <script src="/static/groups.js?v=bid1"></script>
 <script src="/static/search-advisor.js?v=2"></script>
 <script>

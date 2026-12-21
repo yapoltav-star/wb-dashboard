@@ -23,15 +23,15 @@ function rwScenario(stars, add, remove) {
 }
 async function loadRatingWorkspace(force=false) {
   clearTimeout(rwPoll);
-  const excel=document.getElementById('rwSource').value==='excel';
+  const mode=document.getElementById('rwSource').value, excel=mode==='excel';
   document.getElementById('rwUploadButton').hidden=!excel;
   const status=document.getElementById('rwStatus');
   status.textContent='Загружаем рейтинги своего кабинета…';
   try {
-    const response=await fetch(`${RAILWAY_URL}/api/rating-workspace?refresh_data=${force}&excel=${excel}`);
+    const response=await fetch(`${RAILWAY_URL}/api/rating-workspace?refresh_data=${force}&excel=${excel}&raw=${mode==='raw'}`);
     const data=await response.json();
     if(!response.ok) throw new Error(data.detail || 'Ошибка загрузки');
-    if(excel !== (document.getElementById('rwSource').value==='excel')) return;
+    if(mode !== document.getElementById('rwSource').value) return;
     if(!excel && !data.products?.length && !RW.products.length){
       try{
         const res=await fetch(RAILWAY_URL+'/api/group-sales?days=7');
@@ -209,18 +209,19 @@ function rwAdvice(data) {
   box.hidden=data.source!=='wb_api'||!a;
   if(box.hidden)return;
   const fmt=(v,n=4)=>v==null?'—':v.toFixed(n).replace('.',',');
-  const label=['','Проверить расхождение','Усилить','Удержать','Поднять рейтинг'];
-  const alerts=a.groups.filter(g=>g.changed || (g.wb && g.prev>g.wb) || (g.matched && g.mean<g.floor+.01));
+  const label=['','Проверить расхождение','Усилить','Удержать','Поднять рейтинг','У порога · сверить с WB'];
+  const alerts=a.groups.filter(g=>(!g.matched&&g.wb&&Math.min(Math.abs(g.mean-g.floor),Math.abs(g.mean-g.floor-.1))<.01)||g.changed || (g.wb && g.prev>g.wb) || (g.matched && g.mean<g.floor+.01));
   const names=g=>rwEsc(g.name);
   const plan=p=>`<div class="ra-plan"><div><strong>${p.articles.map(rwEsc).join(' + ')}</strong><br>${p.count} оценок 5★ · ${label[p.kind]}</div>
     <div>Из ${rwEsc(p.source)}<br><b>${fmt(p.before)} → ${fmt(p.after)}</b> · порог ${fmt(p.floor,2)}</div>
-    <div>В ${rwEsc(p.target)}<br><b>${fmt(p.start)} → ${fmt(p.end)}</b>${p.kind===1?' · среднее расходится с WB':''}</div></div>`;
-  box.innerHTML=`<div class="ra-top"><h3>Советник по склейкам</h3><span>07:00 и 18:00 МСК · ${a.cards} карточек · ${Object.keys(data.groups).length} склеек · ${a.count.toLocaleString('ru-RU')} оценок</span></div>
-    ${alerts.map(g=>`<div class="ra-alert">${names(g)} · ${[g.changed?'изменился состав':'',g.wb && g.prev>g.wb?'снижение WB '+fmt(g.prev,1)+' → '+fmt(g.wb,1):'',g.matched&&g.mean<g.floor+.01?'у порога '+fmt(g.floor,2):''].filter(Boolean).join(' · ')}</div>`).join('')}
+    <div>В ${rwEsc(p.target)}<br><b>${fmt(p.start)} → ${fmt(p.end)}</b>${[1,5].includes(p.kind)?' · среднее расходится с WB':''}</div></div>`;
+  box.innerHTML=`<div class="ra-top"><h3>Советник по склейкам</h3><span>07:00 и 18:00 МСК · ${a.cards} карточек · ${Object.keys(data.groups).length} склеек · ${a.count.toLocaleString('ru-RU')} оценок в склейках · по ${rwEsc(data.period_to)}</span></div>
+    ${alerts.map(g=>`<div class="ra-alert">${names(g)} · ${[!g.matched?'WB '+fmt(g.wb,1)+' и среднее '+fmt(g.mean)+' расходятся':'',g.changed?'изменился состав':'',g.wb && g.prev>g.wb?'снижение WB '+fmt(g.prev,1)+' → '+fmt(g.wb,1):'',g.matched&&g.mean<g.floor+.01?'у порога '+fmt(g.floor,2):''].filter(Boolean).join(' · ')}</div>`).join('')}
     ${data.error||data.syncing?'Сценарии появятся после успешной сверки.':!a.plans.length?'Нет подходящих переносов с запасом у донора.':plan(a.plans[0])+(a.plans.length>1?`<details><summary>Другие варианты (${a.plans.length-1})</summary>${a.plans.slice(1).map(plan).join('')}</details>`:'')}
+    ${a.covered<a.active?`<div class="ra-alert">Неполные данные, пропущены: ${Object.keys(data.groups).filter(n=>!a.groups.some(g=>g.name===n)).map(rwEsc).join(", ")}</div>`:""}
     <div class="ra-note">Каждый вариант рассчитан отдельно. Не складывай варианты. У донора остаётся минимум 0,01 над порогом. Перед переносом проверь совместимость моделей. Расчёт без весов WB, результат на витрине может отличаться.</div>
     <details><summary>Расчёты и изменения по склейкам</summary>
-    <div class="ra-note">${a.analytics?'Оценка товара WB за 365 дней':'Отзывы WB за 365 дней с архивом, без учёта исключений'} · отчёт «Оценка товара» покрывает ${a.covered} из ${a.active} артикулов с отзывами в склейках. Рейтинг WB получен для ${a.ratings} карточек. ${a.previous?'Прошлая сверка '+rwEsc(a.previous):'Первая сверка'}</div>
+    <div class="ra-note">${a.analytics?'Оценка товара WB за 365 дней':'Отзывы WB за 365 дней с архивом, без учёта исключений'} · отчёт «Оценка товара» покрывает ${a.covered} из ${a.active} артикулов в склейках. Рейтинг WB получен для ${a.ratings} карточек. ${a.previous?'Прошлая сверка '+rwEsc(a.previous):'Первая сверка'}</div>
     <div style="overflow:auto"><table><thead><tr><th>Склейка</th><th>WB ранее</th><th>WB сейчас</th><th>Среднее</th><th>До порога вниз</th><th>До роста, 5★</th></tr></thead><tbody>
     ${a.groups.map(g=>`<tr><td>${names(g)}</td><td>${fmt(g.prev,1)}</td><td>${fmt(g.wb,1)}</td><td>${fmt(g.mean)}${!g.matched?' · сверить':''}</td><td>${g.matched?fmt(g.mean-g.floor):'—'}</td><td>${g.matched&&g.wb<5?Math.max(0,Math.ceil(g.loss/(4.9-g.floor)-g.total-1e-8)):'—'}</td></tr>`).join('')}
     </tbody></table></div></details>`;

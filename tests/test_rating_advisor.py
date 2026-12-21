@@ -26,3 +26,21 @@ class AdvisorTests(unittest.TestCase):
     def test_moscow(self):
         self.assertEqual([slot(datetime(2026,12,21,h)) for h in (6,7,17,18)],
                          ['2026-12-20 18:00','2026-12-21 07:00','2026-12-21 07:00','2026-12-21 18:00'])
+
+    def test_completed_year_and_history(self):
+        from rating_advisor import monitor, KEY
+        from unittest.mock import patch
+        storage={}
+        api=dict(get_setting_json=storage.get,save_setting_value=lambda k,v:storage.update({k:v}) or True)
+        cards=[dict(nm_id=n,imt_id='9',article=n,subject='Часы') for n in ('1','2')]
+        rows={'1':{'5':21,'1':1},'2':{'5':1,'1':-1}}
+        with patch('rating_advisor.analytics',return_value=rows) as fetch:
+            for i in range(2):
+                products={n:dict(report={'total':5},wb_rating=5) for n in rows}
+                data=dict(groups={'G':['1','2']},updated_at=str(i))
+                monitor(api,data,cards,products,datetime(2026,12,21,7))
+                self.assertEqual(products['2']['raw_report']['total'],5)
+                self.assertEqual(data['advisor']['groups'][0]['mean'],5)
+                fetch.assert_called_with(api,'2025-12-21','2026-12-20')
+            self.assertEqual(len(storage[KEY]['history']),2)
+            self.assertEqual(data['advisor']['previous'],'0')

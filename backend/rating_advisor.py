@@ -29,7 +29,7 @@ def analytics(api, start, end):
             if nm in rows:
                 raise ValueError('Duplicate item-rating page')
             stars = {str(i):item[word+'Star']['current'] for i,word in enumerate(WORDS,1)}
-            if all(type(v) is int and v >= 0 for v in stars.values()) and sum(stars.values()) == item['feedbackCount']['current']:
+            if all(type(v) is int for v in stars.values()) and sum(stars.values()) == item['feedbackCount']['current']:
                 rows[nm] = stars
         if len(batch) < 1000:
             return rows
@@ -43,6 +43,8 @@ def advise(groups, products, cards, previous=None):
         ratings = {products[n]['wb_rating'] for n in members if products[n]['wb_rating']}
         wb = next(iter(ratings)) if len(ratings)==1 else None
         stars = {n:products[n]['stars'] for n in members}
+        if any(not s for s in stars.values()) or any(sum(s.get(k,0) for s in stars.values())<0 for k in '12345'):
+            continue
         total = sum(sum(s.values()) for s in stars.values())
         loss = sum((5-int(k))*v for s in stars.values() for k,v in s.items())
         if not total:
@@ -52,7 +54,7 @@ def advise(groups, products, cards, previous=None):
         old = (previous or {}).get(imt, {})
         subjects = {catalog[n]['subject'] for n in members}
         blanks = [n for n in members if re.search('бланк|blank',catalog[n]['article'],re.I)
-                  and stars[n].get('5',0)>0 and sum(stars[n].values())==stars[n]['5']]
+                  and stars[n].get('5',0)>0 and not any(stars[n].get(k,0) for k in '1234')]
         floor = round(wb-.05,2) if wb else None
         matched = bool(wb and floor-1e-10 <= mean < floor+.1-1e-10)
         state = dict(name=name, imt=imt, wb=wb, mean=mean, total=total, floor=floor,
@@ -82,8 +84,13 @@ def advise(groups, products, cards, previous=None):
                         continue
                     up = target['matched'] and target['wb']<5 and new+1e-10>=target['floor']+.1
                     protect = target['matched'] and target['mean']<target['floor']+.01
+                    near = not target['matched'] and (0 < target['floor']-target['mean'] <= .01 or
+                            0 <= target['mean']-target['floor']-.1 <= .01)
                     priority = 4 if up else 3 if protect else 2 if target['matched'] else 1
-                    score = (priority, min(new-target['floor']-.1,.01) if up else gain,
+                    if near and new >= target['floor']:
+                        priority = 5
+                    boundary = target['floor'] + (.1 if up or target['mean']>=target['floor']+.1 else 0)
+                    score = ({5:2.5}.get(priority,priority), min(new-boundary,.01) if up or near else gain,
                              -size, after-donor['floor'])
                     options.append((score,dict(source=donor['name'], target=target['name'],
                         articles=[catalog[n]['article'] for n in ids], count=count,
@@ -97,27 +104,29 @@ def advise(groups, products, cards, previous=None):
 
 def monitor(api, data, cards, by_nm, now):
     old = api['get_setting_json'](KEY,{})
-    try:
-        extra = analytics(api,data['period_from'],data['period_to'])
-    except Exception as exc:
-        api['logger'].warning('Rating analytics unavailable: %s',type(exc).__name__)
-        extra = {}
-    # Do not mix net changes from Analytics with raw feedback counts.
-    active = {n for ids in data['groups'].values() for n in ids if by_nm[n]['report']['total']}
-    covered = {n for n in active if sum(extra.get(n,{}).values())}
-    use_report = bool(active and covered==active)
-    if use_report:
-        for n,s in extra.items():
-            if n in by_nm:
-                by_nm[n]['stars']=s
-                by_nm[n]['report'].update(stars=s,total=sum(s.values()),source='item_rating')
-    history = old.get('history',[])
+    end = now.date()-timedelta(days=1)
+    start = end-timedelta(days=364)
+    extra = analytics(api,str(start),str(end))
+    active = {n for ids in data['groups'].values() for n in ids}
+    covered = active.intersection(extra)
+    if not covered or len(covered)<.9*len(active):
+        raise ValueError('Incomplete item-rating response')
+    data.update(period_from=str(start),period_to=str(end))
+    for n,item in by_nm.items():
+        item['raw_report'] = item['report']
+        stars = extra.get(n,{})
+        item['stars'] = stars
+        item['report'] = dict(source='item_rating',period_from=str(start),period_to=str(end),
+                              stars=stars,total=sum(stars.values())) if stars else None
+    if not old.get('data',{}).get('advisor',{}).get('analytics'):
+        old = {}
+    history = old.get("history", [])
     report = advise(data['groups'],by_nm,cards,history[-1]['values'] if history else {})
     values = {s['imt']:{k:s[k] for k in ('name','wb','mean','total','members')} for s in report['groups']}
     history = history[-59:]+[dict(at=data['updated_at'],values=values)]
-    report.update(cards=len(cards), covered=len(covered), active=len(active), analytics=use_report,
+    report.update(cards=len(cards), covered=len(covered), active=len(active), analytics=True,
                   ratings=sum(p['wb_rating'] is not None for p in by_nm.values()),
-                  count=sum(p['report']['total'] for p in by_nm.values()),
+                  count=sum(sum(by_nm[n]['stars'].values()) for n in covered),
                   slot=slot(now), previous=old.get('at'))
     data['advisor']=report
     if not api['save_setting_value']('rating_workspace_wb_cards',cards):

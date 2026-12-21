@@ -58,8 +58,16 @@ def register_rating_workspace(app, deps):
             for offset in range(0, len(ids), 500):
                 if offset:
                     time.sleep(21)
-                official.update(api['fetch_own_stats_v3'](ids[offset:offset+500],
-                    (now-timedelta(days=1)).strftime('%Y-%m-%d'), now.strftime('%Y-%m-%d')))
+                for attempt in range(3):
+                    batch = api['fetch_own_stats_v3'](ids[offset:offset+500],
+                        (now-timedelta(days=1)).strftime('%Y-%m-%d'), now.strftime('%Y-%m-%d'))
+                    if batch or not scheduler:
+                        break
+                    if attempt < 2:
+                        time.sleep(22)
+                if scheduler and not batch:
+                    raise ValueError('WB sales funnel unavailable')
+                official.update(batch)
             for nm, item in by_nm.items():
                 # fetch_own_stats_v3 can fall back to old imported ratings; do not use that field.
                 rating = official.get(nm, {}).get('api_feedback_rating')
@@ -112,7 +120,7 @@ def register_rating_workspace(app, deps):
         def restore():
             api = deps()
             saved = api['get_setting_json'](KEY,{}).get('data')
-            if saved:
+            if saved and saved.get('advisor',{}).get('analytics'):
                 with report_lock:
                     if not report_state['loaded']:
                         report_state.update(loaded=True,items=api['get_setting_json']('rating_workspace_reports',{}))
@@ -126,7 +134,7 @@ def register_rating_workspace(app, deps):
         threading.Thread(target=restore,daemon=True).start()
 
     @app.get('/api/rating-workspace')
-    def get_workspace(refresh_data: bool = False, excel: bool = False):
+    def get_workspace(refresh_data: bool = False, excel: bool = False, raw: bool = False):
         with lock:
             if (refresh_data or (cache['data'] is None and not cache['error']) or (cache['error'] and time.time()-cache['ts'] > 600)) and not cache['syncing']:
                 cache['syncing'] = True
@@ -134,6 +142,11 @@ def register_rating_workspace(app, deps):
                 threading.Thread(target=refresh, daemon=True).start()
             from rating_report import apply_rating_reports
             result = {**(cache['data'] or {'groups':{}}), 'syncing':cache['syncing'], 'error':cache['error']}
+            if raw and result.get('products'):
+                result.pop('advisor',None)
+                result['products'] = [dict(p,report=p.get('raw_report'),stars=(p.get('raw_report') or {}).get('stars',{})) for p in result['products']]
+                period = next((p['report'] for p in result['products'] if p['report']),{})
+                result.update(period_from=period.get('period_from'),period_to=period.get('period_to'))
             if excel:
                 return apply_rating_reports({**result, 'source':'excel'}, report_state['items'])
             return result
