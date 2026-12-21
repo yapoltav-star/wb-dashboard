@@ -46,3 +46,13 @@ class Operations(unittest.TestCase):
         r=self.report('competitor_shelves',sku='048 Black')
         self.assertEqual(r['failed'],['8'])
         self.assertEqual(r['distinct_cards'],{'048_PVS_black_O':1})
+
+    def test_spp_no_history(self):
+        self.api['get_price_history']=lambda *args:dict(error='missing')
+        self.api['get_spp_prices']=lambda:dict(articles=[dict(nm_id=1,spp=22,client_price=4200,internal=42)])
+        d=self.report('wb_prices',sku='048 Black')
+        self.assertTrue(d['no_history'])
+        self.assertNotIn('internal',d['rows'][0])
+        self.assertTrue(d['rows'][0]['current_only'])
+        self.api['get_spp_prices']=lambda:dict(articles=[],syncing=True)
+        self.assertTrue(self.report('wb_prices',sku='048 Black')['unavailable'])

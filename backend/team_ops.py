@@ -211,16 +211,33 @@ def run(api,name,args):
         if not 1<=days<=30 or not sku or len(chosen)>6:
             raise HTTPException(400,'Уточни артикул и период от 1 до 30 дней')
         rows=[]
+        no_history=[]
+        no_price=[]
+        live=None
         for nm,article in chosen.items():
             if name=='wb_prices':
                 data=api['get_price_history'](int(nm),days)
-                rows.extend(dict(sku=article,nm=nm,**project(r,'captured_at client_price spp')) for r in reversed(data.get('points',[])))
+                if not data.get('points'):
+                    no_history.append(article)
+                    if live is None:
+                        live=api['get_spp_prices']()
+                    cur=next((x for x in live.get('articles',[]) if str(x.get('nm_id'))==nm),{})
+                    if cur.get('client_price') is not None or cur.get('spp') is not None:
+                        rows.append(dict(sku=article,nm=nm,current_only=True,updated_utc=live.get('updated_at'),
+                                         **project(cur,'client_price spp')))
+                    else:
+                        no_price.append(article)
+                    continue
+                rows.extend(dict(sku=article,nm=nm,**project(r,'captured_at client_price spp')) for r in reversed(data['points']))
             else:
                 data=api['article_feedbacks'](article,days,3,100)
                 rows.extend(dict(sku=article,nm=nm,**project(r,'stars created_date is_answered')) for r in data.get('feedbacks',[]))
             if data.get('error'):
                 raise HTTPException(503,'Данные WB временно недоступны')
-        return page(rows,days=days,matched=list(chosen.values()))
+        if name=='wb_prices':
+            return page(rows,days=days,matched=list(chosen.values()),no_history=no_history,
+                        unavailable=no_price,syncing=bool(live and live.get('syncing')))
+        return page(rows,days=days,matched=list(chosen.values()),limit_per_sku=100)
     if name=='wb_keywords':
         from ad_keywords import aggregate,days
         start,end=window(args,today,6,14)
