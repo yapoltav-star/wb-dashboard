@@ -23,7 +23,7 @@ body{font-family:'Inter',sans-serif;background:var(--wb-bg);color:var(--wb-text)
 .topbar{background:#4A4540;padding:0 24px;display:flex;align-items:center;height:52px;gap:0;border-bottom:3px solid #D4622A}
 .tb-logo{display:flex;align-items:center;gap:8px;margin-right:32px}
 .tb-logo-text{color:#fff;font-size:13px;font-weight:600;letter-spacing:.5px}
-.tb-nav{display:flex;height:100%}
+.tb-nav{display:flex;height:100%;overflow-x:auto;min-width:0}.tb-nav a{text-decoration:none}
 .tb-nav-item{display:flex;align-items:center;padding:0 16px;color:rgba(255,255,255,.75);font-size:13px;cursor:pointer;border-bottom:2px solid transparent;transition:all .15s;white-space:nowrap}
 .tb-nav-item:hover{color:#fff;background:rgba(255,255,255,.08)}
 .tb-nav-item.on{color:#fff;border-bottom-color:#fff;font-weight:500}
@@ -1062,6 +1062,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <div class="tb-nav-item" onclick="showSection('positions',this)">Позиции</div>
     <div class="tb-nav-item" onclick="showSection('ads',this)">Продвижение</div>
     <div class="tb-nav-item" onclick="showSection('finance',this)">Финансы</div>
+    <a class="tb-nav-item" href="/team">Команда и ИИ</a>
   </div>
   <div class="tb-right">
     <div class="tb-sync">

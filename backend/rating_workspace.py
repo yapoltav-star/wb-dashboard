@@ -291,3 +291,6 @@ def register_rating_workspace(app, deps):
                           updated=api['_msk_now']().strftime('%d.%m %H:%M'),bid_count=len(bids))
             advice_cache.update(data=result,ts=time.time(),end=sales['end'],groups=sales['groups'])
             return result
+
+    from team_memory import register_team
+    register_team(app,deps(),group_sales,group_bid_advice)

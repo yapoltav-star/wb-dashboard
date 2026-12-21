@@ -1,0 +1,98 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Команда и ИИ · PVS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f8f7f5;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#302d29}
+header{background:#4a4540;border-bottom:3px solid #d4622a;color:white}header>div,main{max-width:1090px;margin:auto;padding:0 22px}
+header>div,.bar,nav,footer{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header>div{min-height:54px}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}
+.grow{flex:1}main{padding-top:32px;padding-bottom:72px}h1{font-size:30px;letter-spacing:-.7px;margin:0}h2{font-size:18px;margin:5px 0}
+p{margin:6px 0 12px;max-width:76ch;white-space:pre-line}small,footer{color:#69635e;font-size:13px}
+button,input,textarea,select{font:inherit;color:inherit;background:white;border:1px solid #d8d4ce;border-radius:7px;min-height:42px;padding:8px 13px}button{cursor:pointer;font-weight:550;font-size:14px}
+button:hover{background:#f0ede8}button:active{transform:translateY(1px)}button:disabled{opacity:.6;cursor:wait}.primary{background:#a94313;color:white;border-color:#a94313}.primary:hover{background:#883509}
+header button,nav button{background:none;border:none;padding:4px 0}header button:hover,nav button:hover{background:none;text-decoration:underline}
+nav{margin:22px 0;gap:24px;border-bottom:1px solid #d8d4ce}nav button{border-radius:0;color:#68615d;border-bottom:3px solid transparent}nav [aria-pressed=true]{color:#963d14;border-color:#c5501b}
+input,textarea,select{max-width:100%;width:100%;min-width:0}#filters input{flex:1;min-width:165px}#filters select{width:auto}
+article,.box,dialog{background:white;border:1px solid #e1ddd8;border-radius:10px;padding:22px;margin-top:16px;overflow-wrap:anywhere}
+article{margin:0;border:0;border-bottom:1px solid #e1ddd8;border-radius:0}#feed{margin-top:16px;border-radius:9px;overflow:hidden}
+.tag{color:#994015;font-weight:600;margin-right:12px}footer{gap:10px}label{display:block;margin:12px 0;font-size:14px}label>*{margin-top:5px}
+dialog{max-width:min(94vw,540px);width:100%;margin:auto}dialog::backdrop{background:#201c1955}
+#login{max-width:450px;margin:9vh auto}#notice{color:#993811}#notice:empty{display:none}
+[hidden]{display:none!important}code{display:block;background:#f8f7f5;padding:12px;white-space:pre-wrap;overflow-wrap:anywhere}
+:focus-visible{outline:3px solid #b75a27;outline-offset:3px}
+@media(max-width:640px){main{padding:18px 14px}header>div{padding:0 14px;gap:10px}h1{font-size:24px}nav{gap:5px 15px}article,.box{padding:15px}.bar{gap:8px}#filters select{width:100%}}
+</style>
+<header><div><a href="/">← WB Dashboard</a><span class="grow"></span><span id="who"></span><button hidden id="exit">Выйти</button></div></header>
+<main>
+<p role="alert" id="notice"></p>
+<form class="box" id="login" hidden><h1>Команда и ИИ</h1><p>Общая память PVS</p>
+<label>Личный код доступа<input name="code" type="password" maxlength="100" required autocomplete="off"></label>
+<button class="primary">Войти</button><p><small>Код для первого входа выдаёт Ярослав. Вход на этом устройстве действует 30 дней.</small></p></form>
+<section hidden id="work"><div class="bar"><h1 class="grow">Команда и ИИ</h1><button id="refresh">Обновить</button><button class="primary" id="create">+ Запись</button></div>
+<nav id="tabs"></nav>
+<div class="bar" id="filters"><input type="search" id="query" placeholder="Поиск по артикулу или тексту" aria-label="Поиск"><select aria-label="Тип записи" id="kind"><option value="">Все записи</option><option>Решение</option><option>Правило</option><option>Наблюдение</option><option>Разработка</option></select></div>
+<div id="feed"></div></section>
+</main>
+<dialog id="editor"><form id="note"><h2>Новая запись</h2><small>Только рабочие сведения. Не добавляй пароли, переписку и данные покупателей.</small>
+<label>Тип<select name="kind"><option>Наблюдение</option><option>Решение</option><option>Правило</option><option>Разработка</option></select></label>
+<label>Артикул или группа<input name="sku" maxlength="70" placeholder="Например, 048 Black"></label>
+<label>Заголовок<input required name="title" maxlength="120"></label>
+<label>Что выяснили и что проверить дальше<textarea required name="body" rows="4" maxlength="2400"></textarea></label>
+<label>Источник и период<input required name="source" maxlength="160" placeholder="WB · поиск · 14–20 декабря"></label>
+<div class="bar"><button type="button" onclick="el('editor').close()">Отмена</button><button>В черновики</button><button class="primary" id="pub" value="yes">Опубликовать</button></div></form></dialog>
+<dialog id="secret"><h2 id="label"></h2><p id="hint"></p><code id="value"></code><br><div class="bar"><button id="copy">Скопировать</button><button onclick="el('secret').close()">Закрыть</button></div></dialog>
+<script>
+const el=id=>document.getElementById(id), esc=t=>String(t??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+let model,tab='memory',owner=false;
+const stamp=t=>new Date(t).toLocaleString('ru-RU',{timeZone:'Europe/Moscow',dateStyle:'short',timeStyle:'short'})+' МСК';
+const names={owner:'Ярослав',dilya:'Диля'};
+async function api(op,args={}){
+ const r=await fetch('/team/api',{method:'POST',headers:{'Content-Type':'application/json','X-PVS':'team'},body:JSON.stringify({op,...args})});
+ if(r.status===401){el('work').hidden=el('exit').hidden=true;el('who').textContent='';el('login').hidden=false;model=null;tab='memory';if(op==='list')return null}
+ const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.detail||'Не удалось загрузить данные. Попробуй ещё раз.');
+ return d;
+}
+async function run(fn){
+ el('notice').textContent='';
+ try{await fn()}catch(e){if(document.querySelector('dialog[open]'))alert(e.message);else{el('notice').textContent=e.message;scrollTo(0,0)}}
+}
+async function load(){
+ model=await api('list');if(!model)return;
+ owner=model.who==='owner';el('login').hidden=true;el('work').hidden=el('exit').hidden=false;el('pub').hidden=!owner;
+ el('who').textContent=model.name;draw()
+}
+const btn=(op,title,id='')=>'<button data-op="'+op+'" data-id="'+esc(id)+'">'+title+'</button>';
+function draw(){
+ if(!model)return;
+ const count=model.entries.filter(e=>e.status==='draft').length;
+ const tabs={memory:'Общая память',draft:'Черновики · '+count,agent:'Подключить ИИ',...(owner?{people:'Сотрудники',history:'Журнал'}:{})};
+ el('tabs').innerHTML=Object.entries(tabs).map(([k,t])=>'<button aria-pressed="'+(k===tab)+'" data-tab="'+k+'">'+t+'</button>').join('');
+ const feed=el('feed');el('filters').hidden=!['memory','draft'].includes(tab);
+ if(tab==='people')feed.innerHTML='<article><h2>Диля · '+esc(model.dilya)+'</h2><p>Читает опубликованные материалы, предлагает черновики. Её агент видит также заказы, остатки и ставки WB. Прав на изменение рекламы нет.</p><div class="bar">'+btn('invite','Выдать код на сутки')+btn('revoke','Отключить доступ')+'</div></article>';
+ else if(tab==='agent')feed.innerHTML='<article><h2>Личный доступ MCP</h2><p>Агент может читать общую память, проверять данные WB и предлагать черновики. Переписка автоматически не передаётся.</p><small>'+(model.agent>Date.now()/1000?'Ключ действует до '+stamp(model.agent*1000):'Нет действующего ключа')+'</small><p>1. Выпусти ключ и сохрани его в защищённом поле токена своего клиента. Не вставляй ключ в чат.</p><div class="bar">'+btn('agent','Выпустить ключ')+btn('disconnect','Отключить ключ')+'</div><p>2. Добавь сервер Streamable HTTP с авторизацией Bearer.</p><code>https://www.wbdashboard.ru/team/mcp</code><p>Для Codex CLI задай PVS_TEAM_TOKEN в окружении и выполни</p><code>codex mcp add pvs-team --url https://www.wbdashboard.ru/team/mcp --bearer-token-env-var PVS_TEAM_TOKEN</code><p>3. После перезапуска попроси агента найти в team_memory решение по 048 Black и сверить его через search_bids.</p></article>';
+ else if(tab==='history')feed.innerHTML=model.audit.map(a=>'<article><small>'+stamp(a.at)+' · '+names[a.who]+'</small><div>'+esc(a.action)+'</div></article>').join('')||'Событий пока нет';
+ else{
+ const norm=x=>x.toLowerCase().replace(/[^а-яёa-z0-9]/g,'');
+ const list=model.entries.filter(e=>e.status===(tab==='draft'?'draft':'published')&&(!el('kind').value||el('kind').value===e.kind)&&norm([e.sku,e.title,e.body,e.source].join(' ')).includes(norm(el('query').value)));
+ feed.innerHTML=list.map(e=>'<article><small><span class="tag">'+esc(e.kind)+'</span>'+esc(e.sku)+' · '+stamp(e.at)+'</small><h2>'+esc(e.title)+'</h2><p>'+esc(e.body)+'</p><footer><span class="grow">'+(e.seed?'PVS · перенесено':names[e.author]+(e.agent?' · ИИ':''))+' · '+esc(e.source)+'</span>'+(owner?((e.status==='draft'?btn('approve','Опубликовать',e.id):'')+btn('archive','В архив',e.id)):'')+'</footer></article>').join('')||'<article>Нет записей по этому фильтру</article>';
+ }
+}
+el('login').onsubmit=e=>{e.preventDefault();run(async()=>{await api('login',{code:el('login').elements.code.value.trim()});el('login').reset();await load()})};
+el('tabs').onclick=e=>{if(e.target.dataset.tab){tab=e.target.dataset.tab;el('query').value=el('kind').value='';draw()}};
+el('create').onclick=()=>el('editor').showModal();
+el('query').oninput=el('kind').onchange=draw;
+el('refresh').onclick=()=>run(load);
+el('exit').onclick=()=>run(async()=>{if(confirm('Выйти? Для нового входа Диле понадобится новый код.')){await api('logout');location.reload()}});
+el('note').onsubmit=e=>{e.preventDefault();const publish=e.submitter?.value==='yes';run(async()=>{
+ if(publish&&!confirm('Открыть запись команде и агентам?'))return;
+ await api('add',{...Object.fromEntries(new FormData(el('note'))),publish});el('editor').close();el('note').reset();tab=publish?'memory':'draft';el('query').value=el('kind').value='';await load()
+})};
+el('feed').onclick=e=>run(async()=>{
+ const {op,id}=e.target.dataset;if(!op)return;
+ const prompts={agent:'Новый ключ заменит старый. Продолжить?',invite:'Выдать Диле новый одноразовый код?',approve:'Открыть запись команде и агентам?',archive:'Убрать запись из общей памяти?',revoke:'Закрыть Диле и её агенту доступ к разделу?',disconnect:'Отключить свой ключ MCP?'};
+ if(!confirm(prompts[op]))return;
+ const d=await api(op,{id});if(d.secret){el('label').textContent=op==='invite'?'Код для Дили':'Личный ключ MCP';el('hint').textContent=op==='invite'?'Передай лично вместе с адресом https://www.wbdashboard.ru/team. Действует сутки до первого входа.':'Действует 60 дней. Показывается только один раз.';el('value').textContent=d.secret;el('copy').textContent='Скопировать';el('secret').showModal()}
+ await load()
+});
+el('copy').onclick=()=>run(async()=>{await navigator.clipboard.writeText(el('value').textContent);el('copy').textContent='Скопировано'});
+el('secret').onclose=()=>el('value').textContent='';
+run(load)
+</script></html>
