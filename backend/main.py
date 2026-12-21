@@ -10663,7 +10663,7 @@ def dashboard_data():
         return ("neg", days, r.json() if r.is_success else [])
 
     def load_settings():
-        r = _dash_get("settings?select=key,value&key=not.like.mk_stocks_v1:*&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
+        r = _dash_get("settings?select=key,value&key=neq.rating_monitor_v1&key=not.like.mk_stocks_v1:*&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
         out = {}
         if r.is_success:
             for row in r.json():

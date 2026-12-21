@@ -24,6 +24,9 @@ def register_rating_workspace(app, deps):
     report_lock = threading.Lock()
     report_state = {'loaded':False, 'items':{}}
 
+    from rating_advisor import KEY, monitor, slot
+    scheduler = deps().get('scheduler')
+
     def refresh():
         try:
             api = deps()
@@ -37,7 +40,9 @@ def register_rating_workspace(app, deps):
             now = api['_msk_now']()
             counts, start, end = fetch_rating_year(api, now)
             mapping = {str(n):a for n,a in api['build_nm_to_vendor_map']().items()}
-            for card in (api['get_setting_json']('rating_workspace_wb_cards', []) or []):
+            from rating_groups import fetch_cards, build_groups
+            cards = fetch_cards(api) if scheduler else []
+            for card in cards:
                 mapping[str(card['nm_id'])] = card['article']
             for nm, row in counts.items():
                 mapping.setdefault(nm, row['article'])
@@ -60,6 +65,10 @@ def register_rating_workspace(app, deps):
                 rating = official.get(nm, {}).get('api_feedback_rating')
                 item['wb_rating'] = rating if isinstance(rating, (int, float)) and 1 <= rating <= 5 else None
             saved = api['get_setting_json']('rating_workspace_groups', None)
+            if scheduler:
+                saved = build_groups(cards, {})
+                if not saved or not counts or not any(p['wb_rating'] for p in by_nm.values()):
+                    raise ValueError('Incomplete WB snapshot')
             if not saved:
                 reverse = {item['article']: nm for nm, item in by_nm.items()}
                 response = api['_dash_get']('groups_config?select=name,articles&order=sort_order', 15)
@@ -70,8 +79,11 @@ def register_rating_workspace(app, deps):
                     'updated_at': now.strftime('%d.%m.%Y %H:%M'),
                     'source':'wb_api', 'period_from':start, 'period_to':end,
                     'wb_available': any(p['wb_rating'] is not None for p in by_nm.values())}
+            if scheduler:
+                monitor(api,data,cards,by_nm,now)
             with lock:
                 if cache['group_revision'] != revision and cache['data']:
+                    data.pop('advisor',None)
                     data['groups'] = cache['data']['groups']
                     have = {p['nm_id'] for p in data['products']}
                     data['products'].extend(p for p in cache['data']['products'] if p['nm_id'] not in have)
@@ -85,10 +97,38 @@ def register_rating_workspace(app, deps):
             with lock:
                 cache['syncing'] = False
 
+    def tick():
+        api = deps()
+        with lock:
+            if cache['syncing']:
+                return
+            current = (cache['data'] or {}).get('advisor',{}).get('slot')
+            if current == slot(api['_msk_now']()) and not cache['error']:
+                return
+            cache['syncing'] = True
+        refresh()
+
+    if scheduler:
+        def restore():
+            api = deps()
+            saved = api['get_setting_json'](KEY,{}).get('data')
+            if saved:
+                with report_lock:
+                    if not report_state['loaded']:
+                        report_state.update(loaded=True,items=api['get_setting_json']('rating_workspace_reports',{}))
+                with lock:
+                    if cache['data'] is None:
+                        cache.update(data=saved,ts=time.time())
+            tick()
+        scheduler.add_job(tick,'cron',hour='7,18',minute=0,timezone='Europe/Moscow',
+                          id='rating_moscow',misfire_grace_time=600,coalesce=True)
+        scheduler.add_job(tick,'interval',minutes=10,id='rating_recovery',max_instances=1)
+        threading.Thread(target=restore,daemon=True).start()
+
     @app.get('/api/rating-workspace')
     def get_workspace(refresh_data: bool = False, excel: bool = False):
         with lock:
-            if (refresh_data or (cache['data'] is None and not cache['error']) or time.time()-cache['ts'] > (60 if cache['error'] else 1800)) and not cache['syncing']:
+            if (refresh_data or (cache['data'] is None and not cache['error']) or (cache['error'] and time.time()-cache['ts'] > 600)) and not cache['syncing']:
                 cache['syncing'] = True
                 cache['error'] = None
                 threading.Thread(target=refresh, daemon=True).start()
@@ -142,6 +182,9 @@ def register_rating_workspace(app, deps):
             if cache['data'] is None:
                 raise HTTPException(409, 'Дождитесь загрузки рейтингов и повторите сверку')
             old = cache['data']['groups']
+            if old == build_groups(cards,{}) and cache['data'].get('advisor'):
+                return dict(groups=old,card_count=len(cards),group_count=len(old),
+                            grouped_cards=sum(map(len,old.values())),updated_at=api['_msk_now']().isoformat())
             groups = build_groups(cards, old)
             if not groups:
                 raise HTTPException(409, 'WB не вернул объединённых карточек; прежние составы сохранены')
@@ -153,6 +196,7 @@ def register_rating_workspace(app, deps):
                 raise HTTPException(502, 'Не удалось сохранить каталог WB; составы не изменены')
             if not api['save_setting_value']('rating_workspace_groups', groups):
                 raise HTTPException(502, 'Не удалось сохранить новые склейки')
+            cache['data'].pop('advisor',None)
             cache['data']['groups'] = groups
             cache['group_revision'] += 1
             have = {p['nm_id'] for p in cache['data']['products']}
@@ -171,6 +215,7 @@ def register_rating_workspace(app, deps):
         if not deps()['save_setting_value']('rating_workspace_groups', groups):
             raise HTTPException(502, 'Не удалось сохранить склейки')
         with lock:
+            cache['data'].pop('advisor',None)
             cache['data']['groups'] = groups
             cache['group_revision'] += 1
         return {'groups': groups}

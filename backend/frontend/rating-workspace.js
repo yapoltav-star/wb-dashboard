@@ -46,7 +46,7 @@ async function loadRatingWorkspace(force=false) {
       }catch{ /* Continue polling for the full rating report. */ }
     }
     if(data.products?.length) {
-      RW=data;
+      RW=data;rwAdvice(data);
       const select=document.getElementById('rwGroup'), previous=select.value;
       select.innerHTML='<option value="">Новый состав</option>'+Object.keys(RW.groups).map(name=>`<option value="${rwEsc(name)}">${rwEsc(name)}</option>`).join('');
       if(Object.hasOwn(RW.groups,previous)) {
@@ -111,7 +111,7 @@ async function rwSaveGroup() {
   try {
     const response=await fetch(`${RAILWAY_URL}/api/rating-workspace/groups`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({groups})});
     const data=await response.json();if(!response.ok) throw new Error(data.detail || 'Ошибка сохранения');
-    RW.groups=data.groups;
+    RW.groups=data.groups;rwAdvice({});
     const select=document.getElementById('rwGroup');
     select.innerHTML='<option value="">Новый состав</option>'+Object.keys(RW.groups).map(g=>`<option value="${rwEsc(g)}">${rwEsc(g)}</option>`).join('');
     select.value=name;RW_EDITING=false;document.getElementById('rwSearch').value='';drawRatingWorkspace();status.textContent='Склейка сохранена';
@@ -130,7 +130,7 @@ async function rwDeleteGroup() {
     const groups={...RW.groups};delete groups[name];
     const response=await fetch(`${RAILWAY_URL}/api/rating-workspace/groups`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({groups})});
     const data=await response.json();if(!response.ok) throw new Error(data.detail || 'Ошибка удаления');
-    RW.groups=data.groups;
+    RW.groups=data.groups;rwAdvice({});
     select.innerHTML='<option value="">Новый состав</option>'+Object.keys(RW.groups).map(g=>`<option value="${rwEsc(g)}">${rwEsc(g)}</option>`).join('');
     select.value=Object.keys(RW.groups)[0] || '';rwChooseGroup();
     status.textContent=`Склейка «${name}» удалена`;
@@ -196,8 +196,32 @@ async function rwSyncWBGroups() {
     const result=await response.json();
     if(!response.ok) throw new Error(result.detail || 'Не удалось сверить склейки');
     RW_EDITING=false;RW_SELECTED.clear();rwLoaded=false;
-    await loadRatingWorkspace();
+    await loadRatingWorkspace(true);
     status.textContent=`Сверено с WB: ${result.group_count} склеек, ${result.grouped_cards} товаров в них. Проверено карточек: ${result.card_count}. Прежние составы сохранены в резервной копии.`;
   } catch(error) {status.textContent=error.message;}
   finally {button.disabled=false;button.textContent='Сверить склейки с WB';}
+}
+
+function rwAdvice(data) {
+  const box=document.getElementById('rwAdvisor');
+  if(!box)return;
+  const a=data.advisor;
+  box.hidden=data.source!=='wb_api'||!a;
+  if(box.hidden)return;
+  const fmt=(v,n=4)=>v==null?'—':v.toFixed(n).replace('.',',');
+  const label=['','Проверить расхождение','Усилить','Удержать','Поднять рейтинг'];
+  const alerts=a.groups.filter(g=>g.changed || (g.wb && g.prev>g.wb) || (g.matched && g.mean<g.floor+.01));
+  const names=g=>rwEsc(g.name);
+  const plan=p=>`<div class="ra-plan"><div><strong>${p.articles.map(rwEsc).join(' + ')}</strong><br>${p.count} оценок 5★ · ${label[p.kind]}</div>
+    <div>Из ${rwEsc(p.source)}<br><b>${fmt(p.before)} → ${fmt(p.after)}</b> · порог ${fmt(p.floor,2)}</div>
+    <div>В ${rwEsc(p.target)}<br><b>${fmt(p.start)} → ${fmt(p.end)}</b>${p.kind===1?' · среднее расходится с WB':''}</div></div>`;
+  box.innerHTML=`<div class="ra-top"><h3>Советник по склейкам</h3><span>07:00 и 18:00 МСК · ${a.cards} карточек · ${Object.keys(data.groups).length} склеек · ${a.count.toLocaleString('ru-RU')} оценок</span></div>
+    ${alerts.map(g=>`<div class="ra-alert">${names(g)} · ${[g.changed?'изменился состав':'',g.wb && g.prev>g.wb?'снижение WB '+fmt(g.prev,1)+' → '+fmt(g.wb,1):'',g.matched&&g.mean<g.floor+.01?'у порога '+fmt(g.floor,2):''].filter(Boolean).join(' · ')}</div>`).join('')}
+    ${data.error||data.syncing?'Сценарии появятся после успешной сверки.':!a.plans.length?'Нет подходящих переносов с запасом у донора.':plan(a.plans[0])+(a.plans.length>1?`<details><summary>Другие варианты (${a.plans.length-1})</summary>${a.plans.slice(1).map(plan).join('')}</details>`:'')}
+    <div class="ra-note">Каждый вариант рассчитан отдельно. Не складывай варианты. У донора остаётся минимум 0,01 над порогом. Перед переносом проверь совместимость моделей. Расчёт без весов WB, результат на витрине может отличаться.</div>
+    <details><summary>Расчёты и изменения по склейкам</summary>
+    <div class="ra-note">${a.analytics?'Оценка товара WB за 365 дней':'Отзывы WB за 365 дней с архивом, без учёта исключений'} · отчёт «Оценка товара» покрывает ${a.covered} из ${a.active} артикулов с отзывами в склейках. Рейтинг WB получен для ${a.ratings} карточек. ${a.previous?'Прошлая сверка '+rwEsc(a.previous):'Первая сверка'}</div>
+    <div style="overflow:auto"><table><thead><tr><th>Склейка</th><th>WB ранее</th><th>WB сейчас</th><th>Среднее</th><th>До порога вниз</th><th>До роста, 5★</th></tr></thead><tbody>
+    ${a.groups.map(g=>`<tr><td>${names(g)}</td><td>${fmt(g.prev,1)}</td><td>${fmt(g.wb,1)}</td><td>${fmt(g.mean)}${!g.matched?' · сверить':''}</td><td>${g.matched?fmt(g.mean-g.floor):'—'}</td><td>${g.matched&&g.wb<5?Math.max(0,Math.ceil(g.loss/(4.9-g.floor)-g.total-1e-8)):'—'}</td></tr>`).join('')}
+    </tbody></table></div></details>`;
 }

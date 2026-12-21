@@ -1213,6 +1213,17 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <button class="action-btn" onclick="loadRatingWorkspace(true)">↻ Обновить данные</button>
     <span id="rwStatus" role="status" style="font-size:12px;color:var(--wb-muted)"></span>
   </div>
+  <style>
+    #rwAdvisor{background:white;border:1px solid #dfe3eb;border-radius:12px;padding:14px 18px;margin:12px 0 20px;font-size:13px;line-height:1.55;font-variant-numeric:tabular-nums}
+    #rwAdvisor summary{cursor:pointer;padding:9px 0;font-weight:600}
+    .ra-top{display:flex;align-items:baseline;gap:6px 18px;flex-wrap:wrap}
+    .ra-top h3{margin:0;font-size:17px}
+    .ra-note,.ra-top span{font-size:12px;color:#526078}
+    .ra-alert{color:#93400b;margin-top:6px}
+    .ra-plan{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));gap:10px;border-top:1px solid #e6e9ef;margin-top:10px;padding:12px 0;overflow-wrap:anywhere}
+    .ra-plan b{color:#21468b}
+  </style>
+  <section id="rwAdvisor" hidden aria-label="Советник по склейкам"></section>
   <div class="toolbar" style="flex-wrap:wrap"><h3 style="margin:0">Склейки · рейтинг WB</h3>
     <input type="search" id="rwFilter" placeholder="Найти артикул или nmID" aria-label="Поиск склейки" oninput="rwOverview()">
     <button class="action-btn" onclick="rwOpen(-1)">Новый состав</button>
@@ -2253,7 +2264,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 </div>
 
 <script defer src="/static/warehouse.js?v=mk1"></script>
-<script src="/static/rating-workspace.js?v=quick-20261221"></script>
+<script src="/static/rating-workspace.js?v=advisor-20261221a"></script>
 <script src="/static/groups.js?v=bid1"></script>
 <script src="/static/search-advisor.js?v=2"></script>
 <script>
