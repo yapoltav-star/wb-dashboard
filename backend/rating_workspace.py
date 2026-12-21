@@ -209,7 +209,8 @@ def register_rating_workspace(app, deps):
 
     @app.get('/api/group-bid-advice')
     def group_bid_advice(refresh: bool = False):
-        from group_bid_advice import snapshots, live_bids, evaluate
+        from group_bid_advice import snapshots, evaluate
+        from bid_history import collect
         api = deps()
         sales = group_sales(days=7)
         with advice_lock:
@@ -219,8 +220,8 @@ def register_rating_workspace(app, deps):
                 return advice_cache['data']
             try:
                 daily = snapshots(api,sales['end'])
-                bids = live_bids(api)
-                rows = evaluate(sales,daily,bids)
+                bids, history = collect(api)
+                rows = evaluate(sales,daily,bids,history)
             except Exception as exc:
                 api['logger'].warning('Search advice unavailable: %s',type(exc).__name__)
                 detail = str(exc) if str(exc).startswith('Нет данных по ключам за ') else 'Не удалось сверить ставки и статистику WB'

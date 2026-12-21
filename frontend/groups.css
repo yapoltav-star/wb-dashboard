@@ -81,3 +81,16 @@ body.group-responsive{min-width:0}
 .ga-rules{margin-bottom:14px;max-width:820px}
 .ga-rules summary{padding-left:0}
 .ga-rules p{margin:6px 0}
+.bid-period{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;margin:12px 0;color:var(--wb-muted)}
+.bid-period select,.bid-panel{background:var(--wb-surface);border:1px solid var(--wb-border);color:var(--wb-text);border-radius:8px;padding:7px}
+.bid-open,.bid-panel button{cursor:pointer;background:transparent;color:var(--wb-purple);font:inherit;font-weight:650;border:0;padding:6px;min-height:40px}
+.bid-open{border-bottom:1px dashed currentColor;text-align:right}
+.bid-open small{color:var(--wb-muted);font-weight:400}
+.bid-panel{position:fixed;z-index:10000;width:min(410px,calc(100vw - 16px));max-height:72dvh;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;padding:16px;box-shadow:0 6px 26px #0002;font-size:13px;line-height:1.45;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.bid-panel button{float:right;font-size:22px;width:40px}
+.bid-panel table{width:100%;border-collapse:collapse;font-size:12px}
+.bid-panel :is(th,td){text-align:right;padding:5px 2px;border-bottom:1px solid var(--wb-border)}
+.bid-panel :is(th,td):first-child{text-align:left}
+.bid-panel p,.bid-event{color:var(--wb-muted);margin:10px 0}
+.bid-panel b{color:var(--wb-text)}
+.bid-event{border-top:1px solid var(--wb-border);padding-top:6px}

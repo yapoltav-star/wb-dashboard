@@ -1,4 +1,4 @@
-"""Read-only search bidder. No writes, approvals, or scheduled executions."""
+"""Read-only search bidder. No changes to WB."""
 from collections import Counter, defaultdict
 from datetime import date, timedelta
 import base64
@@ -65,13 +65,16 @@ def normalize(word):
     return ' '.join(word.lower().split())
 
 
-def evaluate(sales, daily, bids):
+def evaluate(sales, daily, bids, history=None):
+    from bid_history import history_for, key as bid_key
+    stats = defaultdict(lambda: defaultdict(Counter))
     membership = {int(n):g for g,ids in sales['groups'].items() for n in ids}
     totals = defaultdict(Counter)
     for day,rows in daily.items():
         prev = day < sales['start']
         for cid,nm,word,pos,views,clicks,carts,orders,spend in rows:
             key = cid,nm,normalize(word),prev
+            stats[key[:3]][day].update(views=views,clicks=clicks,orders=orders,spend=spend)
             totals[key].update(views=views,clicks=clicks,orders=orders,carts=carts,spend=spend,
                                weighted=(pos or 0)*views,weight=views if pos else 0)
     by_query = defaultdict(list)
@@ -102,12 +105,14 @@ def evaluate(sales, daily, bids):
             reason = 'Мало данных'
         elif old['views'] and cur['views']<=.75*old['views']:
             reason = 'Показы упали на 25% или больше'
+        info = history_for(history,bid_key(cid,nm,word),sales['end'],stats[cid,nm,word]) if history is not None else {}
+        reason = reason or info.get('hold','')
         by_query[membership[nm],word].append(dict(cid=cid,nm=nm,sku=sku,bid=bid,
             views=cur['views'],clicks=cur['clicks'],carts=cur['carts'],spend=cost,orders=cur['orders'],
             cpo=cpo,position=round(cur['weighted']/cur['weight'],1) if cur['weight'] else None,
             cpc=round(cost/cur['clicks'],2) if cur['clicks'] else None,
             previous_spend=round(old['spend'],2),previous_orders=old['orders'],previous_views=old['views'],
-            stock=stock,days=days,all_orders=orders,reason=reason))
+            stock=stock,days=days,all_orders=orders,reason=reason,history=info))
     out = []
     for (group,word),items in by_query.items():
         items.sort(key=lambda t:(t['cpo'] or float('inf'),-t['orders'],-t['spend']))
@@ -129,6 +134,13 @@ def evaluate(sales, daily, bids):
                 if t['previous_spend']<max(best['cpo'],1.25*prior*max(1,t['previous_orders'])):
                     t['reason'] = 'Неделей ранее разрыв не подтвердился'
                     continue
+                comp = t['history'].get('comparison')
+                if comp and t['history']['full_days']<7:
+                    before,after = comp['before'],comp['after']
+                    if after['orders'] and (not before['orders'] or after['cpo']<=before['cpo']
+                                             or after['cpo']<1.5*best['cpo']):
+                        t['reason'] = 'После изменения цена заказа улучшилась или близка к лидеру'
+                        continue
                 if t['bid']>=200:
                     expensive.append(t)
             if expensive:
@@ -142,6 +154,7 @@ def evaluate(sales, daily, bids):
                           for t in eligible)
                   and not any(t['previous_orders'] and t['previous_spend']*best['previous_orders']<
                               best['previous_spend']*t['previous_orders'] for t in eligible)
+                  and best['history'].get('full_days',7)>=7
                   and best['days']>=14 and best['orders']>=8
                   and best['previous_orders']>=5 and best['position'] and best['position']>30
                   and best['cpo']<=best['previous_spend']/best['previous_orders']

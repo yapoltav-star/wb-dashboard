@@ -9894,6 +9894,8 @@ if __name__ != "__main__":
     register_ad_zones(app, globals())
     from ad_keywords import register as register_keywords
     register_keywords(app, globals())
+    from bid_history import register as register_bid_history
+    register_bid_history(globals())
     from night_bids import register as register_night_bids
     register_night_bids(app, globals())
     from ad_advisor import register as register_advisor

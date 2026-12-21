@@ -1045,7 +1045,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <link rel="stylesheet" href="/static/competitor-detail.css?v=20261127">
 <script src="/static/competitor-detail.js?v=20261127"></script>
 <link rel="stylesheet" href="/static/warehouse.css?v=1">
-<link rel="stylesheet" href="/static/groups.css?v=bid1"></head>
+<link rel="stylesheet" href="/static/groups.css?v=bid2"></head>
 <body>
 
 <div class="topbar">
@@ -1106,7 +1106,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
     <button class="filter-btn on" aria-pressed="true" id="gsTabTotals" onclick="gkMode(false)">Сводка</button>
     <button class="filter-btn" aria-pressed="false" id="gkTab" onclick="gkMode(true)">Поисковые ключи</button>
     <button class="filter-btn" aria-pressed="false" id="advisorTab" onclick="advisorMode(true)">Автобиддер</button>
-    <select hidden id="advisorAll" aria-label="Режим советника" onchange="advisorLimit=20;advisorDraw()"><option value="tests">Предложения</option><option value="all">Все ключи со ставками</option></select>
+    <select hidden id="advisorAll" aria-label="Режим советника" onchange="advisorLimit=20;advisorDraw()"><option value="tests">Предложения</option><option value="all" selected>Все ключи со ставками</option></select>
     <select id="gsDays" aria-label="Полные дни" onchange="gsLoad()"><option value="1">Вчера</option><option value="3">3 дня</option><option selected value="7">7 дней</option><option value="14">14 дней</option></select>
     <input type="search" id="gsFind" placeholder="Артикул или nmID" aria-label="Найти в склейках" oninput="gsDraw();gkDraw();advisorDraw()">
     <input hidden type="search" id="gkQuery" placeholder="Например, смарт часы женские" aria-label="Поиск по ключу" oninput="gkLimit.clear();gkDraw();advisorDraw()">
@@ -2255,7 +2255,7 @@ tr.spp-alert.spp-alert-down{background:#ECFDF3 !important;box-shadow:inset 4px 0
 <script defer src="/static/warehouse.js?v=mk1"></script>
 <script src="/static/rating-workspace.js?v=quick-20261221"></script>
 <script src="/static/groups.js?v=bid1"></script>
-<script src="/static/search-advisor.js?v=1"></script>
+<script src="/static/search-advisor.js?v=2"></script>
 <script>
 // Same-origin на Railway и на своём домене; локально — прямой URL Railway.
 const RAILWAY_URL = (typeof location !== 'undefined' && location.hostname

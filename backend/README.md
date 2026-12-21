@@ -59,3 +59,4 @@ mk_stock.py — импорт файла mKeeper по отдельному клю
 rating_groups.py и rating_workspace.py — составы по imtID, рейтинги и /api/group-sales. Для продаж используется последний снимок WB без ручных сценариев. Сравнение полных периодов по Москве.
 
 group_bid_advice.py — GET /api/group-bid-advice. Только чтение активных ручных ставок WB и двух полных недель поисковых кластеров из Supabase. Кэш 10 минут. Нет отправки ставок или сообщений.
+bid_history.py — сбор по активным ручным ключам каждые 10 минут и при расчёте. Supabase settings хранит search_bids_audit_v1 (журналы WB) и search_bids_log_v1 (сжатые изменения и время проверки). Дни по Москве.
