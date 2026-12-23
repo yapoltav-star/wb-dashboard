@@ -1,0 +1,23 @@
+#page-efficiency{color:var(--wb-text);font-variant-numeric:tabular-nums;max-width:1540px;margin:auto}
+#page-efficiency [hidden]{display:none!important}
+#page-efficiency h2{font-size:21px;margin:0 0 6px}
+#page-efficiency h3{font-size:16px;margin:0 0 7px;overflow-wrap:anywhere}
+#page-efficiency .pe-tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:15px 0}
+#page-efficiency :is(input,select,button){min-height:36px;font:inherit;color:inherit;background:var(--wb-surface);border:1px solid var(--wb-border);padding:7px 12px;border-radius:7px;min-width:0}
+#page-efficiency button{cursor:pointer}
+#page-efficiency button:disabled{opacity:.5;cursor:default}
+#page-efficiency :focus-visible{outline:2px solid var(--wb-purple);outline-offset:1px}
+#peWord{flex:1;min-width:170px!important}
+#page-efficiency .pe-box{overflow:auto;border:1px solid var(--wb-border);border-radius:9px;margin:9px 0 16px;max-height:62vh}
+#page-efficiency table{width:100%;border-spacing:0;border-collapse:separate;white-space:nowrap;font-size:13px;text-align:right}
+#page-efficiency :is(th,td){padding:10px 12px;text-align:right;background:var(--wb-surface);border-bottom:1px solid var(--wb-border)}
+#page-efficiency th{position:sticky;top:0;z-index:2;color:var(--wb-muted);font-size:12px}
+#page-efficiency tr>:first-child{position:sticky;left:0;text-align:left;z-index:1;max-width:245px;white-space:normal;overflow-wrap:anywhere}
+#page-efficiency th:first-child{z-index:3}
+#page-efficiency .pe-pick{border:0;text-align:left;padding:0;background:transparent;font-weight:600;line-height:1.45}
+#page-efficiency tr:has(.pe-pick):hover td,#page-efficiency .pe-current td,#page-efficiency #pePilot{background:var(--wb-purple-light);color:var(--wb-purple)}
+#page-efficiency small{display:block;font-weight:400;font-size:11px;color:var(--wb-muted)}
+#page-efficiency .pe-summary{border-left:3px solid var(--wb-purple);padding:4px 14px;line-height:1.6;margin:18px 0}
+#page-efficiency summary{font-weight:600;cursor:pointer;padding:9px 0}
+#page-efficiency #peNotice{color:#ae4600}
+@media(max-width:680px){#peSku,#peWord{width:100%}#page-efficiency tr>:first-child{max-width:142px}#page-efficiency :is(th,td){padding:9px 7px}#page-efficiency .pe-pick{width:130px}}

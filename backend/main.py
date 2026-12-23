@@ -9896,6 +9896,12 @@ if __name__ != "__main__":
     register_keywords(app, globals())
     from bid_history import register as register_bid_history
     register_bid_history(globals())
+    from position_efficiency import register as register_positions
+    register_positions(app, globals())
+    from position_trial import register as register_trial
+    register_trial(globals())
+    from position_archive import register as register_archive
+    register_archive(globals())
     from night_bids import register as register_night_bids
     register_night_bids(app, globals())
     from ad_advisor import register as register_advisor
@@ -10663,7 +10669,7 @@ def dashboard_data():
         return ("neg", days, r.json() if r.is_success else [])
 
     def load_settings():
-        r = _dash_get("settings?select=key,value&key=neq.rating_monitor_v1&key=neq.pvs_team_memory_v1&key=not.like.mk_stocks_v1:*&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*", 10)
+        r = _dash_get("settings?select=key,value&key=neq.rating_monitor_v1&key=neq.pvs_team_memory_v1&key=not.like.mk_stocks_v1:*&key=not.like.boost_rank_v1:*&key=not.like.ad_zones_v1:*&key=not.like.ad_keywords_v1:*&key=not.like.position_archive_v1:*", 10)
         out = {}
         if r.is_success:
             for row in r.json():
